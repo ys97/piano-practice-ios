@@ -1,0 +1,1030 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// How far ahead the app's own notes are handed to the player.
+private let lookaheadMs = 250.0
+/// Notes the app plays stop a little early so repeated notes re-strike.
+private let gate = 0.92
+
+/// 跟弹: everything the page does, outside the view so input callbacks always see current state.
+@MainActor
+@Observable
+final class ScoreModel {
+    enum Activity { case idle, run, demo, replay }
+
+    @ObservationIgnored let state: AppState
+    private(set) var loaded: LoadedScore?
+    var error: String?
+    private(set) var pieceKey: String?
+    var handsChoice = HandSelection.both { didSet { rebuild() } }
+    var loopOn = false { didSet { if loopOn != oldValue { rebuild() } } }
+    private(set) var loopLo = 0
+    private(set) var loopHi = 0
+    var followMode = FollowMode.wait {
+        didSet {
+            jumpMeasure = nil
+            rebuild()
+        }
+    }
+    var keyHint = true
+    var previewHands = false { didSet { previewRobot() } }
+    private(set) var activity = Activity.idle
+    var status = ""
+    private(set) var wrongKey: Int?
+    private(set) var countIn: Int?
+    private(set) var lastResult: PassResult?
+    private(set) var passedJustNow = false
+    private(set) var playing: Set<Int> = []
+    private(set) var version = 0
+    private(set) var chosenPercent: Double?
+    private(set) var robot: HandsWeb?
+    private(set) var tempo: TempoFollower?
+    private(set) var elastic: ElasticFollower?
+    @ObservationIgnored private(set) var follower: WaitFollower?
+    @ObservationIgnored private var nextStatus: String?
+    @ObservationIgnored private var jumpMeasure: Int?
+    @ObservationIgnored private var scorer: PassScorer?
+    @ObservationIgnored private var recorder: Recorder?
+    @ObservationIgnored private var holdChecker: HoldChecker?
+    @ObservationIgnored private var task: Task<Void, Never>?
+
+    init(state: AppState) {
+        self.state = state
+    }
+
+    // MARK: - Derived
+
+    var piece: Piece? { state.piece }
+    var oneHand: Bool { piece?.hand != nil }
+    var hands: HandSelection { oneHand ? .both : handsChoice }
+    var measures: Int { loaded?.score.measureCount ?? 1 }
+    var loop: Measures? { loopOn && measures > 1 ? loopLo...loopHi : nil }
+    var busy: Bool { activity != .idle }
+    var record: PieceRecord { pieceKey.map(state.store.piece) ?? PieceRecord() }
+    var beatUnit: Int { loaded?.score.beatUnit ?? 4 }
+    var targetBpm: Int {
+        let q = piece?.quarterBpm.map(Double.init) ?? loaded.flatMap { $0.quarterBpm > 0 ? $0.quarterBpm : nil } ?? 80
+        return Int((q * Double(beatUnit) / 4).rounded())
+    }
+    var scale: TempoScale { TempoScale(target: targetBpm, startBpm: state.settings.ladder.startBpm) }
+    /// Stored as percent of the marked tempo; 慢速 until the student picks a speed.
+    var bpm: Int { chosenPercent.map { min(300, max(20, Int((Double(targetBpm) * $0 / 100).rounded()))) } ?? scale.slow }
+    var msPerWhole: Double { 60_000 / Double(bpm) * Double(beatUnit) }
+
+    func setBpm(_ b: Int) {
+        let p = 100 * Double(b) / Double(targetBpm)
+        chosenPercent = p
+        if let pieceKey { state.store.setTempoPercent(pieceKey, p) }
+    }
+
+    func setLoop(_ lo: Int, _ hi: Int) {
+        guard (lo, hi) != (loopLo, loopHi) else { return }
+        loopLo = lo
+        loopHi = hi
+        if loopOn { rebuild() }
+    }
+
+    private func label(_ m: Int) -> String { midiLabel(m, state.settings.naming, preferFlat: state.settings.preferFlat) }
+    private var web: ScoreWeb { state.scoreWeb }
+    private var hex: [String: String] { (state.settings.appearance == .light ? Tokens.light : Tokens.dark).hex }
+
+    // MARK: - Piece and score
+
+    func attach(_ t: Tokens) {
+        web.onLoaded = { [weak self] l in
+            self?.state.scoreLoaded(l)
+            self?.setLoaded(l)
+        }
+        web.onError = { [weak self] e in
+            self?.state.scoreFailed()
+            self?.error = e
+        }
+        web.onMeasureTap = { [weak self] in self?.measureTap($0) }
+        web.onMeasureLongPress = { [weak self] in self?.measureLongPress($0) }
+        theme(t)
+        web.setZoom(Double(state.settings.scoreZoom) / 100)
+        if state.piece == nil { state.setPiece(state.loadSavedPiece() ?? state.builtIns.first.flatMap(state.builtInPiece)!) }
+        pieceChanged()
+        syncRobot()
+    }
+
+    func detach() {
+        setActivity(.idle)
+        web.onLoaded = { _ in }
+        web.onError = { _ in }
+        web.onMeasureTap = { _ in }
+        web.onMeasureLongPress = { _ in }
+    }
+
+    func theme(_ t: Tokens) {
+        web.setTheme(paper: t.hex["paper"]!, ink: t.hex["music"]!, cursor: t.hex["accent"]!, cursorAlpha: t.dark ? 0.4 : 0.28,
+                     wrong: t.hex["wrong"]!, missed: t.hex["missed"]!, tagBg: t.dark ? "rgba(20,20,20,.88)" : "rgba(255,255,255,.92)")
+    }
+
+    func pieceChanged() {
+        guard let p = state.piece else { return }
+        if p.key != pieceKey {
+            pieceKey = p.key
+            chosenPercent = state.store.piece(p.key).tempoPercent
+            lastResult = nil
+            passedJustNow = false
+        }
+        if let cached = state.loadScoreIfNeeded(p.xml) {
+            if loaded == nil { setLoaded(cached) }
+        } else {
+            loaded = nil
+            rebuild()
+        }
+    }
+
+    private func setLoaded(_ raw: LoadedScore) {
+        var l = raw
+        // One-hand pieces (index.json "hand") play every student note with that hand.
+        if let h = piece?.hand { l.score = l.score.withStudentHand(h) }
+        loaded = l
+        error = nil
+        loopLo = 0
+        loopHi = min(3, l.score.measureCount - 1)
+        jumpMeasure = nil
+        loadRobot()
+        rebuild()
+    }
+
+    // The robot hands, created only while they are wanted: the page and its planning cost memory and CPU.
+    func syncRobot() {
+        if state.settings.showHands {
+            if robot == nil {
+                robot = HandsWeb()
+                loadRobot()
+            }
+        } else {
+            robot = nil
+        }
+    }
+
+    // Planned at the target tempo; slower demos play the same motion slower.
+    func loadRobot() {
+        guard let robot, let l = loaded else { return }
+        robot.load(l.score, secPerWhole: 60 / Double(targetBpm) * Double(beatUnit))
+    }
+
+    private func previewRobot() {
+        guard let robot, previewHands, followMode == .wait, activity == .idle,
+              let pos = follower?.position, let step = loaded?.score.steps[safe: pos] else { return }
+        robot.seek(step.time)
+    }
+
+    // MARK: - Follower
+
+    /// A fresh pass: what Android rebuilds whenever the score, hands, loop, mode or restart changes.
+    func rebuild() {
+        let l = loaded
+        follower = l.map { l in
+            let wf = WaitFollower(l.score, hands, loop: loop)
+            if let jm = jumpMeasure, followMode == .wait, loop.map({ $0.contains(jm) }) ?? true {
+                var guardCount = 0
+                while !wf.finished, l.score.steps[wf.position].measure < jm, guardCount < l.score.steps.count {
+                    guardCount += 1
+                    let prev = wf.position
+                    _ = wf.skip()
+                    if wf.position <= prev { break }
+                }
+            }
+            return wf
+        }
+        setActivity(.idle)
+        tempo = nil
+        elastic = nil
+        web.clearMarks()
+        wrongKey = nil
+        newWaitPass()
+        guard let f = follower else {
+            version += 1
+            return
+        }
+        if f.position >= 0 { web.gotoStep(f.position) }
+        let hint = switch followMode {
+        case .wait: "弹出光标处的音"
+        case .elastic: "按「开始」进入弹性跟弹"
+        case .tempo: "按「开始」后先数一小节预备拍"
+        }
+        status = nextStatus ?? (f.finished ? "所选的手在这段没有音符" : hint)
+        nextStatus = nil
+        version += 1
+        previewRobot()
+    }
+
+    func restart(from measure: Int? = nil) {
+        jumpMeasure = measure
+        rebuild()
+    }
+
+    private func newWaitPass() {
+        guard let l = loaded else { return }
+        scorer = followMode == .wait ? PassScorer(l.score, hands, loop, timed: false) : nil
+        recorder = nil
+        holdChecker = nil
+    }
+
+    /// Saves the pass, applies the speed ladder and reports the result.
+    private func finishPass(strictTempo: Bool, _ nanos: Int64) {
+        guard let sc = scorer else { return }
+        let rec = recorder?.finish(nanos)
+        holdChecker?.finish(Double(nanos) / 1e6)
+        let holdAcc = holdChecker?.holdAccuracy
+        scorer = nil
+        recorder = nil
+        holdChecker = nil
+        if sc.empty { return }
+        let r = sc.result(holdAccuracy: holdAcc)
+        lastResult = r
+        var msg = "这一遍：" + resultLine(r)
+        let s = state.settings
+        if let k = pieceKey {
+            let attempt = Attempt(at: nowMillis(), tempoMode: strictTempo, hands: hands, loop: loop, percent: scale.percent(bpm), bpm: bpm, result: r, recording: rec)
+            state.store.addAttempt(k, attempt)
+            if piece?.course != nil && s.pass.passes(attempt) { passedJustNow = true }
+            if strictTempo && s.autoSpeedUp {
+                let next = scale.next(bpm, r, complete: true, passScore: s.ladder.passScore)
+                if next != bpm {
+                    setBpm(next)
+                    msg += "  → 速度提到 ♩ \(next)" + (next == targetBpm ? "（原速）" : "")
+                } else if bpm >= targetBpm && r.overall >= s.ladder.passScore {
+                    msg += "  ✓ 已达原速"
+                }
+            }
+        }
+        status = msg
+    }
+
+    /// Wait mode: the other hand and the teacher part for a completed step.
+    private func accompanyWait(_ from: Int, _ to: Int?, _ nanos: Int64) {
+        guard let l = loaded else { return }
+        let mix = state.settings.mix
+        for n in waitAccompaniment(l.score, hands, loop, from: from, to: to, msPerWhole: msPerWhole) {
+            guard let vel = mix.velocity(n.channel) else { continue }
+            let on = nanos + Int64(n.delayMs * 1e6)
+            let off = on + Int64(n.durationMs * gate * 1e6)
+            state.player.note(n.midi, vel, on: on, off: off)
+            recorder?.on(on, n.midi, vel, n.channel)
+            recorder?.off(off, n.midi, n.channel)
+        }
+    }
+
+    private func onFollow(_ r: FollowEvent, _ midi: Int?, _ nanos: Int64) {
+        guard let f = follower else { return }
+        let hit = hex["correct"]!
+        switch r {
+        case let .partial(step, _):
+            if let midi { web.color(step, [midi], hit) }
+            scorer?.hit()
+            wrongKey = nil
+        case let .advanced(from, to, wrapped):
+            if let midi {
+                web.color(from, [midi], hit)
+                scorer?.hit()
+            }
+            accompanyWait(from, wrapped ? nil : to, nanos)
+            web.gotoStep(to)
+            recorder?.cursor(nanos, to)
+            if wrapped {
+                finishPass(strictTempo: false, nanos)
+                newWaitPass()
+                web.clearMarks()
+                status += "\n从第 \((loop?.lowerBound ?? 0) + 1) 小节再来一遍"
+            } else if midi != nil {
+                status = ""
+            }
+            wrongKey = nil
+        case let .wrong(step, m):
+            web.color(step, f.expected(step), hex["wrong"]!)
+            web.tag(step, "wrong", "✗" + label(m))
+            scorer?.wrong(step)
+            wrongKey = m
+            status = "错音 \(label(m))，应弹 \(f.remaining.sorted().map(label).joined(separator: " "))"
+        case let .finished(from):
+            if let midi {
+                web.color(from, [midi], hit)
+                scorer?.hit()
+            }
+            accompanyWait(from, nil, nanos)
+            finishPass(strictTempo: false, nanos)
+            wrongKey = nil
+        case .ignored: break
+        }
+        version += 1
+        previewRobot()
+    }
+
+    func skip() {
+        guard let f = follower else { return }
+        if !f.finished { scorer?.missed(f.position, f.remaining.count) }
+        onFollow(f.skip(), nil, HostClock.now())
+    }
+
+    func hardSpot() {
+        let same = record.attempts.filter { $0.hands == hands }
+        let m = hardestMeasure((same.isEmpty ? record.attempts : same).map(\.result.measureErrors))
+        guard let m else {
+            status = "最近几遍没有错误，换个地方练吧"
+            return
+        }
+        nextStatus = "练难点：最近几遍第 \(m + 1) 小节错得最多，已设成循环"
+        loopLo = m
+        loopHi = m
+        if loopOn { rebuild() } else { loopOn = true }
+    }
+
+    // MARK: - Measure taps
+
+    private func measureTap(_ raw: Int) {
+        guard !busy, loaded != nil else { return }
+        let m = min(max(0, measures - 1), max(0, raw))
+        if followMode == .wait {
+            nextStatus = "已跳到第 \(m + 1) 小节"
+            jumpMeasure = m
+            if loopOn && !(loopLo...loopHi).contains(m) { loopOn = false }
+            rebuild()
+        } else if measures > 1 {
+            if loopOn && (loopLo, loopHi) == (m, m) {
+                nextStatus = "已取消小节循环"
+                loopOn = false
+            } else {
+                nextStatus = "已设为第 \(m + 1) 小节循环"
+                loopLo = m
+                loopHi = m
+                if loopOn { rebuild() } else { loopOn = true }
+            }
+        }
+    }
+
+    private func measureLongPress(_ raw: Int) {
+        guard !busy, loaded != nil, measures > 1 else { return }
+        let m = min(measures - 1, max(0, raw))
+        jumpMeasure = nil
+        if !loopOn {
+            nextStatus = "已循环第 \(m + 1) 小节（长按其他小节可扩展范围）"
+            loopLo = m
+            loopHi = m
+            loopOn = true
+        } else {
+            let lo = min(loopLo, m), hi = max(loopHi, m)
+            nextStatus = "循环范围：第 \(lo + 1)–\(hi + 1) 小节"
+            setLoop(lo, hi)
+        }
+    }
+
+    func pickMeasure(_ m: Int) {
+        guard !busy else { return }
+        loopLo = m
+        loopHi = m
+        if loopOn { rebuild() } else { loopOn = true }
+    }
+
+    // MARK: - Activities
+
+    /// Stopping anything silences the app's notes and the metronome.
+    func setActivity(_ a: Activity, replay: [RecEvent]? = nil) {
+        task?.cancel()
+        task = nil
+        activity = a
+        switch a {
+        case .idle:
+            state.audio.stopMetronome()
+            state.player.stopAll()
+            robot?.stop()
+            countIn = nil
+            holdChecker = nil
+            playing = []
+        case .run:
+            passedJustNow = false
+            task = Task { await (followMode == .elastic ? runElastic() : runTempo()) }
+        case .demo:
+            task = Task { await runDemo() }
+        case .replay:
+            if let replay { task = Task { await runReplay(replay) } }
+        }
+    }
+
+    private func frame() async -> Bool {
+        try? await Task.sleep(for: .milliseconds(8))
+        return !Task.isCancelled
+    }
+
+    private func passOver(_ nanos: Int64) {
+        finishPass(strictTempo: followMode == .tempo, nanos)
+        if loop != nil { setActivity(.run) } else { setActivity(.idle) }
+    }
+
+    private func runElastic() async {
+        guard let l = loaded else { return }
+        let score = l.score, s = state.settings, mpw = msPerWhole
+        web.clearMarks()
+        holdChecker = s.checkDuration ? HoldChecker(score, hands, region: loop, msPerWhole: mpw) : nil
+        let ef = ElasticFollower(score, hands, region: loop, msPerWhole: mpw, toleranceMs: s.timingTolerance.toleranceMs)
+        elastic = ef
+        tempo = nil
+        scorer = PassScorer(score, hands, loop, timed: true, fullCreditMs: s.timingTolerance.fullCreditMs, toleranceMs: s.timingTolerance.toleranceMs)
+        let start = HostClock.now()
+        recorder = Recorder(start)
+        let queue = NoteQueue(playNotes(score, hands, loop, autoChannels))
+        var last = start
+        var announcedStall = false
+        if let first = score.stepsIn(loop).first?.index {
+            web.gotoStep(first)
+            recorder?.cursor(start, first)
+        }
+        status = "弹性跟弹中…"
+        while await frame() {
+            let now = HostClock.now()
+            let dt = min(0.25, max(0, Double(now - last) / 1e6 / mpw))
+            last = now
+            let events = ef.advanceBy(dt)
+            for n in queue.due(ef.virtualElapsed) {
+                guard let vel = s.mix.velocity(n.channel) else { continue }
+                let off = now + Int64(n.duration * mpw * gate * 1e6)
+                state.player.note(n.midi, vel, on: now, off: off)
+                recorder?.on(now, n.midi, vel, n.channel)
+                recorder?.off(off, n.midi, n.channel)
+            }
+            for case let .moved(step) in events {
+                web.gotoStep(step)
+                recorder?.cursor(now, step)
+            }
+            if ef.stalled {
+                if !announcedStall && wrongKey == nil {
+                    status = "等待你弹出当前音…"
+                    announcedStall = true
+                }
+            } else {
+                announcedStall = false
+            }
+            version += 1
+            if ef.finished {
+                passOver(now)
+                return
+            }
+        }
+    }
+
+    // Strict tempo: the metronome's audio clock drives the cursor and the accompaniment.
+    private func runTempo() async {
+        guard let l = loaded else { return }
+        let score = l.score, s = state.settings, mpw = msPerWhole, audio = state.audio
+        web.clearMarks()
+        holdChecker = s.checkDuration ? HoldChecker(score, hands, region: loop, msPerWhole: mpw) : nil
+        let tf = TempoFollower(score, hands, region: loop, msPerWhole: mpw, toleranceMs: s.timingTolerance.toleranceMs)
+        tempo = tf
+        elastic = nil
+        scorer = PassScorer(score, hands, loop, timed: true, fullCreditMs: s.timingTolerance.fullCreditMs, toleranceMs: s.timingTolerance.toleranceMs)
+        recorder = nil
+        let count = score.beatsIn(score.firstMeasure(loop))
+        let downbeats = score.downbeats(loop)
+        let queue = NoteQueue(playNotes(score, hands, loop, autoChannels))
+        audio.startMetronome(bpm: Double(bpm), beatsPerBar: count, accent: true) { b in b < count ? b == 0 : downbeats.contains(b - Int64(count)) }
+        let unit = Double(score.beatUnit)
+        func beatOf(_ whole: Double) -> Double { Double(count) + whole * unit }
+        let missed = hex["missed"]!
+        while await frame() {
+            let now = HostClock.now()
+            guard let pos = audio.beatPositionAt(now) else { continue }
+            if recorder == nil { recorder = Recorder(audio.nanosAtBeat(Double(count)) ?? now) }
+            let beats = pos - Double(count)
+            let elapsed = beats / unit
+            for n in queue.due(elapsed + lookaheadMs / mpw) {
+                guard let vel = s.mix.velocity(n.channel), let on = audio.nanosAtBeat(beatOf(n.time)),
+                      let off = audio.nanosAtBeat(beatOf(n.time + n.duration * gate)) else { continue }
+                state.player.note(n.midi, vel, on: on, off: off)
+                recorder?.on(on, n.midi, vel, n.channel)
+                recorder?.off(off, n.midi, n.channel)
+            }
+            if beats < 0 {
+                countIn = max(1, Int((-beats).rounded(.up)))
+                continue
+            }
+            countIn = nil
+            for e in tf.advanceTo(elapsed) {
+                switch e {
+                case let .moved(step):
+                    web.gotoStep(step)
+                    recorder?.cursor(now, step)
+                case let .missed(step, midis):
+                    web.color(step, midis, missed)
+                    web.tag(step, "missed", "漏" + midis.sorted().map(label).joined())
+                    scorer?.missed(step, midis.count)
+                default: break
+                }
+            }
+            version += 1
+            if tf.finished {
+                audio.stopMetronome()
+                passOver(now)
+                return
+            }
+        }
+    }
+
+    // 示范: plays the region at the current tempo, the chosen hands at full volume, the rest at their mix.
+    private func runDemo() async {
+        guard let l = loaded else { return }
+        let score = l.score, mix = state.settings.mix, mpw = msPerWhole
+        let all = playNotes(score, hands, loop, Set(Channel.allCases))
+        let queue = NoteQueue(all)
+        let steps = score.stepsIn(loop)
+        let span = score.span(loop)
+        let length = span.end - span.start
+        let t0 = HostClock.now() + 300_000_000
+        func nanos(_ whole: Double) -> Int64 { t0 + Int64(whole * mpw * 1e6) }
+        web.clearMarks()
+        status = "示范中（\(bpm) / 分钟）"
+        var cursor = -1
+        robot?.play(fromWhole: span.start, msPerWhole: mpw, startNanos: t0)
+        // However the demo ends, the hands go back to its start.
+        defer { robot?.seek(span.start) }
+        while await frame() {
+            let elapsed = Double(HostClock.now() - t0) / 1e6 / mpw
+            for n in queue.due(elapsed + lookaheadMs / mpw) {
+                guard let vel = mix.velocity(n.channel) else { continue }
+                state.player.note(n.midi, vel, on: nanos(n.time), off: nanos(n.time + n.duration * gate))
+            }
+            if let i = steps.lastIndex(where: { $0.time - span.start <= elapsed }), steps[i].index != cursor {
+                cursor = steps[i].index
+                web.gotoStep(cursor)
+            }
+            let lit = Set(all.filter { $0.channel != .teacher && elapsed >= $0.time && elapsed < $0.time + $0.duration * gate }.map(\.midi))
+            if lit != playing { playing = lit }
+            if elapsed * mpw > length * mpw + 400 {
+                playing = []
+                status = "示范结束"
+                rebuild()
+                return
+            }
+        }
+    }
+
+    // 回放: a recorded pass, with the cursor where it was.
+    private func runReplay(_ events: [RecEvent]) async {
+        let notes = Replay(events.filter { if case .cursor = $0 { false } else { true } })
+        let cursors = Replay(events.filter { if case .cursor = $0 { true } else { false } })
+        let lights = Replay(events.filter {
+            switch $0 {
+            case let .on(_, _, _, c): c == .student
+            case let .off(_, _, c): c == .student
+            case .cursor: false
+            }
+        })
+        var lit = Set<Int>()
+        let mix = state.settings.mix
+        let t0 = HostClock.now() + 300_000_000
+        web.clearMarks()
+        status = "回放中"
+        while await frame() {
+            let elapsedMs = (HostClock.now() - t0) / 1_000_000
+            for e in notes.due(elapsedMs + Int64(lookaheadMs)) {
+                let at = t0 + e.timeMs * 1_000_000
+                switch e {
+                case let .on(_, midi, velocity, channel):
+                    guard let vel = channel == .student ? velocity : mix.velocity(channel, base: velocity) else { continue }
+                    state.player.on(midi, vel, at)
+                case let .off(_, midi, _):
+                    state.player.off(midi, at)
+                case .cursor: break
+                }
+            }
+            if case let .cursor(_, step)? = cursors.due(elapsedMs).last { web.gotoStep(step) }
+            for e in lights.due(elapsedMs) {
+                if case let .on(_, m, _, _) = e { lit.insert(m) } else if case let .off(_, m, _) = e { lit.remove(m) }
+            }
+            if lit != playing { playing = lit }
+            if notes.done && cursors.done && elapsedMs > notes.durationMs + 500 {
+                playing = []
+                status = "回放结束"
+                rebuild()
+                return
+            }
+        }
+    }
+
+    // MARK: - Input
+
+    func on(_ e: InputEvent) {
+        guard let l = loaded, activity != .demo, activity != .replay else { return }
+        let s = state.settings
+        switch e {
+        case let .noteOff(midi, time, _):
+            recorder?.off(time, midi)
+            if activity == .run && followMode != .wait, let early = holdChecker?.onNoteOff(midi, Double(time) / 1e6) {
+                status = "长音松早了 \(label(early.midi))"
+                version += 1
+            }
+            return
+        case .pedal:
+            return
+        case let .noteOn(midi, velocity, time, _):
+            if followMode != .wait {
+                guard activity == .run else { return }
+                let r: TempoEvent?
+                if followMode == .tempo {
+                    guard let tf = tempo else { return }
+                    let count = l.score.beatsIn(l.score.firstMeasure(loop))
+                    guard let pos = state.audio.beatPositionAt(time) else { return }
+                    let beats = pos - Double(count)
+                    if beats < -0.5 { return }
+                    recorder?.on(time, midi, velocity)
+                    r = tf.onNoteOn(midi, beats / Double(l.score.beatUnit))
+                } else {
+                    guard let ef = elastic else { return }
+                    recorder?.on(time, midi, velocity)
+                    r = ef.onNoteOn(midi)
+                }
+                switch r {
+                case let .hit(step, m, dev):
+                    web.color(step, [m], hex["correct"]!)
+                    scorer?.hit(dev)
+                    holdChecker?.onNoteOn(step, m, Double(time) / 1e6)
+                    wrongKey = nil
+                    status = "\(label(m)) " + (abs(dev) <= s.timingTolerance.fullCreditMs ? "准" : dev < 0 ? "快 \(Int(abs(dev).rounded())) ms" : "慢 \(Int(dev.rounded())) ms")
+                case let .wrong(step, m):
+                    web.tag(step, "wrong", "✗" + label(m))
+                    scorer?.wrong(step)
+                    wrongKey = m
+                    status = "错音 \(label(m))"
+                default: break
+                }
+                version += 1
+                return
+            }
+            guard let f = follower else { return }
+            if recorder == nil && !f.finished {
+                let r = Recorder(time - 300_000_000)
+                r.cursor(time - 300_000_000, f.position)
+                recorder = r
+            }
+            recorder?.on(time, midi, velocity)
+            onFollow(f.onNoteOn(midi), midi, time)
+        }
+    }
+
+    // MARK: - Files
+
+    func importFile(_ url: URL) {
+        do {
+            let xml = try MusicXml.decode(readPicked(url))
+            let imported = state.store.importScore(name: url.lastPathComponent, xml: xml)
+            state.setPiece(Piece(key: imported.key, name: imported.name, xml: xml, quarterBpm: imported.quarterBpm))
+        } catch {
+            self.error = "打不开这个文件：\(error.localizedDescription)"
+        }
+    }
+}
+
+extension Array {
+    subscript(safe i: Int) -> Element? { indices.contains(i) ? self[i] : nil }
+}
+
+struct ScoreScreen: View {
+    let state: AppState
+    @State private var model: ScoreModel
+    @State private var showPieces = false
+    @State private var showOptions = false
+    @State private var showHistory = false
+    @State private var picking = false
+    @Environment(\.tokens) private var t
+    @Environment(\.compact) private var compact
+
+    init(state: AppState) {
+        self.state = state
+        _model = State(initialValue: ScoreModel(state: state))
+    }
+
+    var body: some View {
+        let m = model
+        let _ = m.version
+        let s = state.settings
+        let f = m.follower
+        let expected: Set<Int> = m.followMode == .wait && m.activity == .idle && f.map { !$0.finished } == true ? f!.remaining : []
+        let all = m.loaded?.score.steps.flatMap { $0.notes.filter { $0.hand != .teacher }.map(\.midi) } ?? []
+        let low = all.isEmpty ? 36 : min(48, all.min()! / 12 * 12)
+        let high = all.isEmpty ? 84 : max(84, (all.max()! / 12 + 1) * 12)
+        var marks: [Int: Color] = [:]
+        var glyphs: [Int: String] = [:]
+        if m.keyHint { for x in expected { marks[x] = t.accent.opacity(0.55); glyphs[x] = "•" } }
+        for x in m.playing { marks[x] = t.correct.opacity(0.6) }
+        if let w = m.wrongKey { marks[w] = t.wrong; glyphs[w] = "✗" }
+        let showRobot = m.activity == .demo || (m.previewHands && m.followMode == .wait && m.activity == .idle)
+
+        return VStack(spacing: 0) {
+            statusRow
+            // The score stays sharp: no glass over it, ever.
+            GeometryReader { geo in
+                ZStack(alignment: .topLeading) {
+                    WebViewHost(view: state.scoreWeb.view)
+                        .clipShape(.rect(cornerRadius: 22))
+                        .padding(.horizontal, 4)
+                        .accessibilityIdentifier("score_web")
+                    if let robot = m.robot {
+                        RobotHandsWindow(robot: robot, shown: showRobot, place: s.handsPlace, area: geo.size) { p in state.updateSettings { $0.handsPlace = p } }
+                    }
+                }
+            }
+            Keyboard(state: state, low: low, high: high, marks: marks, height: 120, glyphs: glyphs)
+        }
+        .onAppear { m.attach(t) }
+        .onDisappear { m.detach() }
+        .onChange(of: state.piece?.key) { m.pieceChanged() }
+        .onChange(of: t) { _, nt in m.theme(nt) }
+        .onChange(of: s.scoreZoom) { _, z in state.scoreWeb.setZoom(Double(z) / 100) }
+        .onChange(of: s.showHands) { m.syncRobot() }
+        .onInput(state.input) { model.on($0) }
+        .toolbar { toolbar }
+        .sheet(isPresented: $showPieces) { piecesSheet }
+        .sheet(isPresented: $showOptions) { optionsSheet }
+        .sheet(isPresented: $showHistory) {
+            HistorySheet(attempts: m.record.attempts, measures: m.measures, pieceName: m.piece?.name ?? "practice") { a in
+                showHistory = false
+                m.setActivity(.replay, replay: a.recording)
+            }
+        }
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.xml, UTType(filenameExtension: "musicxml") ?? .xml, UTType(filenameExtension: "mxl") ?? .data, .data]) { r in
+            if case let .success(url) = r { m.importFile(url) }
+        }
+    }
+
+    // Fixed height: a status that changes must not resize the score, which would re-render it and drop the marks.
+    private var statusRow: some View {
+        let m = model
+        let (text, mark): (String, Mark) =
+            if let e = m.error { (e, .wrong) }
+            else if m.loaded == nil { ("正在加载乐谱…", .info) }
+            else if m.wrongKey != nil { (m.status, .wrong) }
+            else if m.status.hasPrefix("长音松早了") { (m.status, .missed) }
+            else if m.status.hasPrefix("这一遍") || m.status.contains(" 准") { (m.status, .correct) }
+            else { (m.status, .info) }
+        let shown = m.lastResult ?? m.record.attempts.last?.result
+        let nextCourse = m.piece?.course.flatMap { c in m.passedJustNow && c.index + 1 < state.course(c.book).count ? c : nil }
+        return HStack(spacing: 16) {
+            if m.oneHand {
+                Text(m.piece?.hand == .left ? "左手曲" : "右手曲").font(.system(size: 16)).foregroundStyle(t.secondary)
+            } else {
+                // Left, both, right: in the order the hands sit on the keyboard.
+                let order: [HandSelection] = [.left, .both, .right]
+                Segments(order.map(\.zh), selected: order.firstIndex(of: m.hands)!, enabled: !m.busy) { m.handsChoice = order[$0] }
+            }
+            Group {
+                if let c = m.countIn {
+                    Title("预备 \(c)", size: compact ? 30 : 44, color: t.accent)
+                } else {
+                    FeedbackLine(text: String(text.split(separator: "\n", omittingEmptySubsequences: false).first ?? ""), mark: mark, size: compact ? 18 : 24)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityIdentifier("feedback_line")
+            if m.loopOn && m.measures > 1 {
+                SoftButton("循环 \(m.loopLo + 1)–\(m.loopHi + 1) ×", enabled: !m.busy) { m.loopOn = false }
+                    .accessibilityIdentifier("loop_pill")
+            }
+            if let c = nextCourse, !m.busy {
+                SoftButton("下一首 →") { state.openCourse(c.book, c.index + 1) }
+                    .accessibilityIdentifier("next_piece_pill")
+            }
+            if m.followMode == .tempo, let tf = m.tempo, m.activity == .run, !compact {
+                Figure(value: "\(tf.hits)", label: "✓ 命中", size: 28, color: t.correct)
+                Figure(value: "\(tf.misses)", label: "○ 漏弹", size: 28, color: t.missed)
+                Figure(value: "\(tf.wrongs)", label: "✗ 错音", size: 28, color: t.wrong)
+            } else if m.followMode == .elastic, let ef = m.elastic, m.activity == .run, !compact {
+                Figure(value: "\(ef.hits)", label: "✓ 命中", size: 28, color: t.correct)
+                Figure(value: "\(ef.hesitations)", label: "⏸ 停顿", size: 28, color: t.missed)
+                Figure(value: "\(ef.wrongs)", label: "✗ 错音", size: 28, color: t.wrong)
+            } else if let r = shown, m.loaded != nil {
+                if !compact {
+                    Figure(value: "\(r.pitch)", label: "音准", size: 28)
+                    if let rh = r.rhythm { Figure(value: "\(rh)", label: "节奏", size: 28) }
+                }
+                Figure(value: "\(r.overall)", label: "总分", size: compact ? 22 : 28, color: t.accent)
+                Heatmap(errors: Array(r.measureErrors.prefix(m.measures)), loop: m.loop) { m.pickMeasure($0) }
+                    .frame(maxWidth: compact ? 240 : 360)
+            }
+        }
+        .padding(.horizontal, 8)
+        .frame(height: compact ? 48 : 72)
+    }
+
+    // Only what is used while playing sits on the bar: piece, speed, start / stop, demo. The rest is in 练习选项.
+    @ToolbarContentBuilder
+    private var toolbar: some ToolbarContent {
+        let m = model
+        ToolbarItem(placement: .topBarLeading) {
+            Button { showPieces = true } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "music.note")
+                    Text(m.piece?.name ?? "选曲").lineLimit(1)
+                }
+                .frame(maxWidth: compact ? 200 : 320)
+            }
+            .disabled(m.busy)
+        }
+        if let c = m.piece?.course, !compact {
+            ToolbarItemGroup(placement: .topBarLeading) {
+                Button("上一首", systemImage: "chevron.backward") { state.openCourse(c.book, c.index - 1) }.disabled(m.busy || c.index <= 0)
+                Button("下一首", systemImage: "chevron.forward") { state.openCourse(c.book, c.index + 1) }
+                    .disabled(m.busy || c.index + 1 >= state.course(c.book).count)
+            }
+        }
+        ToolbarItem(placement: .topBarLeading) { SpeedControl(model: m) }
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            switch m.activity {
+            case .demo:
+                Button("停止示范", systemImage: "pause.fill") { m.setActivity(.idle) }.labelStyle(.titleAndIcon).buttonStyle(.glassProminent)
+            case .replay:
+                Button("停止回放", systemImage: "pause.fill") { m.setActivity(.idle) }.labelStyle(.titleAndIcon).buttonStyle(.glassProminent)
+            default:
+                if m.followMode != .wait {
+                    Button(m.activity == .run ? "停止" : "开始", systemImage: m.activity == .run ? "pause.fill" : "play.fill") {
+                        m.setActivity(m.activity == .run ? .idle : .run)
+                    }
+                    .labelStyle(.titleAndIcon)
+                    .buttonStyle(.glassProminent)
+                    .disabled(m.loaded == nil)
+                } else {
+                    Button(compact ? "从头" : "从头开始", systemImage: "arrow.counterclockwise") { m.restart() }
+                        .labelStyle(.titleAndIcon)
+                        .buttonStyle(.glassProminent)
+                        .disabled(m.loaded == nil)
+                }
+            }
+            if !m.busy {
+                Button { m.setActivity(.demo) } label: {
+                    if compact { Image(systemName: "play") } else { Label("示范", systemImage: "play").labelStyle(.titleAndIcon) }
+                }
+                .accessibilityLabel("示范")
+                .disabled(m.loaded == nil)
+            }
+            Button("练习选项", systemImage: "ellipsis") { showOptions = true }
+        }
+        ToolbarSpacer(.fixed, placement: .topBarTrailing)
+        SharedToolbar(state: state)
+    }
+
+    private var piecesSheet: some View {
+        let imports = { let _ = state.store.version; return state.store.listImports() }()
+        return SheetForm(title: "曲目") {
+            if !imports.isEmpty {
+                Section("已导入曲谱") {
+                    ForEach(imports, id: \.key) { imp in
+                        HStack {
+                            Button {
+                                if let xml = state.store.loadImportedXml(imp.key) {
+                                    showPieces = false
+                                    state.setPiece(Piece(key: imp.key, name: imp.name, xml: xml, quarterBpm: imp.quarterBpm))
+                                } else {
+                                    model.error = "找不到已导入的乐谱文件"
+                                }
+                            } label: { RowLabel(imp.name, summary: imp.quarterBpm.map { "♩=\($0)" } ?? "已导入 MusicXML") }
+                                .tint(.primary)
+                            Spacer()
+                            Button("删除", role: .destructive) { state.store.deleteImport(imp.key) }.buttonStyle(.glass)
+                        }
+                    }
+                }
+            }
+            Section(imports.isEmpty ? "" : "内置曲目") {
+                ForEach(state.builtIns, id: \.file) { p in
+                    Button {
+                        showPieces = false
+                        if let piece = state.builtInPiece(p) { state.setPiece(piece) }
+                    } label: { RowLabel(p.zh, summary: "\(p.title) · ♩=\(p.bpm)") }
+                        .tint(.primary)
+                }
+                Button {
+                    showPieces = false
+                    picking = true
+                } label: { RowLabel("打开 MusicXML 文件…", summary: ".musicxml / .xml / .mxl") }
+                    .tint(.primary)
+            }
+        }
+    }
+
+    private var optionsSheet: some View {
+        let m = model
+        let s = state.settings
+        let hasTeacher = m.loaded?.score.hasTeacher == true
+        let kbHidden = isKeyboardHidden(compact: compact, midiConnected: state.midi.state.connected != nil)
+        return SheetForm(title: "练习选项") {
+            Section("模式") {
+                VStack(alignment: .leading) {
+                    RowLabel("跟弹方式", summary: m.followMode == .wait ? "等你弹对再往下走"
+                        : m.followMode == .elastic ? "按速度走，犹豫时停住等你，不判漏音" : "跟着节拍器按速度弹，打音准和节奏分")
+                    Picker("跟弹方式", selection: Binding(get: { m.followMode }, set: { m.followMode = $0 })) {
+                        ForEach(FollowMode.allCases, id: \.self) { Text($0.zh).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .disabled(m.busy)
+                }
+                if m.followMode == .tempo {
+                    Toggle(isOn: Binding(get: { s.autoSpeedUp }, set: { v in state.updateSettings { $0.autoSpeedUp = v } })) {
+                        RowLabel("渐进提速", summary: "过 \(s.ladder.passScore) 分后升一档，到原速为止")
+                    }
+                }
+                if m.followMode == .wait {
+                    Button {
+                        m.skip()
+                        showOptions = false
+                    } label: { RowLabel("跳过当前音", summary: "卡住时往下走一步，记作漏弹") }
+                        .disabled(m.busy)
+                }
+            }
+            Section("段落") {
+                Toggle(isOn: Binding(get: { m.loopOn }, set: { m.loopOn = $0 })) {
+                    RowLabel("循环小节", summary: m.loopOn && m.measures > 1 ? "第 \(m.loopLo + 1) – \(m.loopHi + 1) 小节" : nil)
+                }
+                .disabled(m.measures <= 1 || m.busy)
+                if m.loopOn && m.measures > 1 {
+                    VStack(alignment: .leading) {
+                        Text("拖动选择要循环的小节").font(.system(size: 14)).foregroundStyle(.secondary)
+                        RangeSlider(lower: Double(m.loopLo), upper: Double(m.loopHi), bounds: 0...Double(m.measures - 1), enabled: !m.busy) { lo, hi in
+                            m.setLoop(Int(lo.rounded()), Int(hi.rounded()))
+                        }
+                    }
+                }
+                Button {
+                    m.hardSpot()
+                    showOptions = false
+                } label: { RowLabel("练难点", summary: "把最近几遍错得最多的小节设成循环") }
+                    .disabled(m.busy || m.record.attempts.isEmpty)
+            }
+            Section("提示") {
+                Toggle(isOn: Binding(get: { m.keyHint }, set: { m.keyHint = $0 })) {
+                    RowLabel("琴键提示", summary: kbHidden ? "手机连接 MIDI 键盘时已隐藏屏幕琴键" : "在屏幕键盘上标出下一个音")
+                }
+                .disabled(kbHidden)
+                if m.robot != nil && m.followMode == .wait {
+                    Toggle(isOn: Binding(get: { m.previewHands }, set: { m.previewHands = $0 })) {
+                        RowLabel("看当前手型", summary: "等待模式下显示当前音的机器手位置")
+                    }
+                }
+                if hasTeacher {
+                    Toggle("显示老师声部", isOn: Binding(get: { s.showTeacher }, set: { v in
+                        state.updateSettings { $0.showTeacher = v }
+                        state.scoreWeb.setTeacherVisible(v)
+                    }))
+                }
+            }
+            Section("伴奏音量") {
+                VolumeRow(title: "另一只手（单手练习时 App 弹）", volume: s.otherHandVolume, on: !s.otherHandMuted,
+                          onVolume: { v in state.updateSettings { $0.otherHandVolume = v } }, onToggle: { on in state.updateSettings { $0.otherHandMuted = !on } })
+                VolumeRow(title: hasTeacher ? "老师伴奏声部" : "老师伴奏声部（这首没有）", volume: s.teacherVolume, on: !s.teacherMuted,
+                          onVolume: { v in state.updateSettings { $0.teacherVolume = v } }, onToggle: { on in state.updateSettings { $0.teacherMuted = !on } })
+            }
+            Section("记录") {
+                let last = m.record.attempts.last { $0.recording != nil }
+                Button("回放上一遍") {
+                    showOptions = false
+                    m.setActivity(.replay, replay: last?.recording)
+                }
+                .disabled(last == nil || m.busy)
+                Button {
+                    showOptions = false
+                    showHistory = true
+                } label: {
+                    LabeledContent("练习记录", value: "\(m.record.attempts.count) 遍")
+                }
+            }
+        }
+    }
+}
+
+/// − ♩ 60 +, big enough to hit from the bench; steps along `TempoScale.stops`. Tapping the readout toggles 慢速 / 原速.
+private struct SpeedControl: View {
+    let model: ScoreModel
+    @Environment(\.tokens) private var t
+    @Environment(\.compact) private var compact
+
+    var body: some View {
+        let m = model
+        let scale = m.scale
+        let bpm = m.bpm
+        let atTarget = bpm == scale.target
+        HStack(spacing: 4) {
+            Button("−") { if let d = scale.down(bpm) { m.setBpm(d) } }
+                .disabled(m.busy || scale.down(bpm) == nil)
+                .accessibilityIdentifier("speed_down")
+            Button { m.setBpm(atTarget ? scale.slow : scale.target) } label: {
+                VStack(spacing: 0) {
+                    Text("♩ \(bpm)").font(.system(size: compact ? 18 : 20, weight: .light, design: .serif)).foregroundStyle(atTarget ? t.accent : t.ink)
+                    if !compact {
+                        Text(atTarget ? "100% · 原速" : "\(scale.percent(bpm))% · 原速 \(scale.target)")
+                            .font(.system(size: 11)).foregroundStyle(atTarget ? t.accent : t.secondary)
+                    }
+                }
+                .frame(minWidth: compact ? 52 : 72)
+            }
+            .disabled(m.busy)
+            .accessibilityIdentifier("speed_readout")
+            Button("+") { if let u = scale.up(bpm) { m.setBpm(u) } }
+                .disabled(m.busy || scale.up(bpm) == nil)
+                .accessibilityIdentifier("speed_up")
+        }
+        .font(.system(size: 22, weight: .medium))
+    }
+}
