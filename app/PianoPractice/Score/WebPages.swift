@@ -2,6 +2,7 @@ import Foundation
 import Observation
 import UniformTypeIdentifiers
 import WebKit
+import os
 
 /// Serves `Web/` from the bundle at `app://local/`: module scripts and workers do not load from file://.
 final class BundleSchemeHandler: NSObject, WKURLSchemeHandler {
@@ -148,6 +149,8 @@ final class HandsWeb {
     private(set) var planState = PlanState.idle
     @ObservationIgnored private var ready = false
     @ObservationIgnored private var queue: [String] = []
+    @ObservationIgnored private var loadStarted: Int64 = 0
+    @ObservationIgnored private let log = Logger(subsystem: "com.nimrc.piano", category: "HandsWeb")
     @ObservationIgnored let view: WKWebView
 
     private static let shim = """
@@ -170,6 +173,7 @@ final class HandsWeb {
     /// Plans `score` (teacher part left out) at `secPerWhole`, its target tempo.
     func load(_ score: Score, secPerWhole: Double) {
         planState = .planning
+        loadStarted = HostClock.now()
         js("hands.load(\(jsString(handsPieceJSON(score, secPerWhole: secPerWhole))))")
     }
 
@@ -194,7 +198,16 @@ final class HandsWeb {
             for c in queue { view.evaluateJavaScript(c) }
             queue.removeAll()
         case "planned":
-            planState = (m["ok"] as? Bool ?? false) ? .ready : .failed
+            let ok = m["ok"] as? Bool ?? false
+            let message = m["v"] as? String ?? ""
+            // The page times itself from when it is ready; 指法规划中… shows from `load`.
+            let seconds = Double(HostClock.now() - loadStarted) / 1e9
+            if ok {
+                log.info("hands \(message, privacy: .public), \(seconds, format: .fixed(precision: 1)) s after load")
+            } else {
+                log.warning("hands not planned: \(message, privacy: .public)")
+            }
+            planState = ok ? .ready : .failed
         default: break
         }
     }

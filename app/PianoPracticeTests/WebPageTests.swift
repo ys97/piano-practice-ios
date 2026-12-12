@@ -1,6 +1,21 @@
 import Foundation
 import Testing
+import UIKit
 @testable import PianoPractice
+
+/// Puts `view` in the app's window, where the app keeps its web views. To WebKit a web view in no window is
+/// a background page: its WebGL setup runs at background priority, and once a call into the page returns,
+/// WebKit suspends the page's helper processes and IndexedDB with them, so a plan may never start.
+@MainActor
+func show(_ view: UIView, _ size: CGSize) async throws {
+    var window: UIWindow?
+    _ = await until {
+        window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+        return window != nil
+    }
+    view.frame = CGRect(origin: .zero, size: size)
+    try #require(window).addSubview(view)
+}
 
 /// The bundled pages run in a real web view through the app's scheme handler and `window.Android` shim.
 @MainActor
@@ -8,6 +23,8 @@ import Testing
 struct WebPageTests {
     @Test func osmdRendersABuiltInScoreAndReportsItsSteps() async throws {
         let web = ScoreWeb()
+        try await show(web.view, CGSize(width: 700, height: 300))
+        defer { web.view.removeFromSuperview() }
         var loaded: LoadedScore?
         var error: String?
         web.onLoaded = { loaded = $0 }
@@ -27,11 +44,43 @@ struct WebPageTests {
 
     @Test func robotHandsPlanAPiece() async throws {
         let hands = HandsWeb()
+        // The size of the robot-hands window on a phone.
+        try await show(hands.view, CGSize(width: 300, height: 143))
+        defer { hands.view.removeFromSuperview() }
         let score = Score(steps: (0..<8).map { i in step(i, i / 4, Double(i) * 0.25, [ScoreNote(midi: 60 + [0, 2, 4, 5, 7, 5, 4, 2][i], hand: .right)]) },
                           endTime: 2.0, signatures: [TimeSignature(beats: 4, beatType: 4)])
         hands.load(score, secPerWhole: 2.0)
         #expect(hands.planState == .planning)
         #expect(await until(60) { hands.planState != .planning })
         #expect(hands.planState == .ready)
+    }
+
+    /// 跟弹 sets its piece as it appears, and the same piece then arrives as a change. It must be rendered
+    /// (and its robot hands planned) once, not twice.
+    @Test func scorePageLoadsItsPieceOnce() async throws {
+        let state = makeState()
+        state.updateSettings { $0.showHands = false }
+        let web = state.scoreWeb
+        try await show(web.view, CGSize(width: 700, height: 300))
+        defer { web.view.removeFromSuperview() }
+        // Count the page's loadScore() calls, once score.js has defined it.
+        var pageReady = false
+        for _ in 0..<1500 where !pageReady {
+            pageReady = (try? await web.view.evaluateJavaScript("typeof loadScore")) as? String == "function"
+            if !pageReady { try await Task.sleep(for: .milliseconds(20)) }
+        }
+        try #require(pageReady)
+        _ = try await web.view.evaluateJavaScript(
+            "window.__loads = 0; window.__load = window.loadScore; window.loadScore = function () { window.__loads++; return window.__load(); }; 0")
+
+        let model = ScoreModel(state: state)
+        model.attach(.dark)
+        defer { model.detach() }
+        // What onChange(of: state.piece?.key) delivers after `attach` has set the piece.
+        model.pieceChanged()
+        #expect(await until(30) { model.loaded != nil })
+        #expect(state.piece?.key == "builtin:twinkle.musicxml")
+        let loads = try await web.view.evaluateJavaScript("window.__loads") as? Int
+        #expect(loads == 1)
     }
 }

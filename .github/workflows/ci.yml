@@ -15,8 +15,9 @@ concurrency:
 jobs:
   app:
     name: Swift tests
-    # The deployment target is iOS 27.2: Xcode 27.2 or later.
-    runs-on: xcode-27
+    # The owner's Mac mini, as in bellterm-ios: GitHub-hosted minutes run out. The deployment
+    # target is iOS 27.2, so it needs Xcode 27.2 or later.
+    runs-on: [self-hosted, m1]
     timeout-minutes: 30
     permissions:
       contents: read
@@ -25,41 +26,22 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install XcodeGen
-        run: |
-          xcodebuild -version
-          command -v xcodegen || brew install xcodegen
+      - name: Clear what an earlier job left behind
+        run: scripts/ci-cleanup.sh
 
       - name: Test
         run: |
-          rm -rf "$RUNNER_TEMP/Tests.xcresult"
+          export PATH="/opt/homebrew/bin:$PATH"
+          xcodebuild -version
           cd app
           xcodegen
-          # A simulator of this workflow's own: the runner's other devices belong to other projects.
-          destination=$(xcrun simctl list devices available -j | python3 -c '
-          import json, sys
-          devices = [d for r in json.load(sys.stdin)["devices"].values() for d in r]
-          print(next((d["udid"] for d in devices if d["name"] == "PianoPractice CI"), ""))')
-          if [ -z "$destination" ]; then
-            type=$(xcrun simctl list devicetypes -j | python3 -c '
-          import json, sys
-          print([t for t in json.load(sys.stdin)["devicetypes"] if t["name"].startswith("iPhone")][-1]["identifier"])')
-            destination=$(xcrun simctl create "PianoPractice CI" "$type")
-          fi
+          # A new simulator for every job, so the tests always run on a first boot, and
+          # the runner's other devices, which belong to other projects, are left alone.
+          udid=$(xcrun simctl create "PianoPractice CI $GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "iPhone 18 Pro")
           xcodebuild test -project PianoPractice.xcodeproj -scheme PianoPractice \
-            -destination "id=$destination" -resultBundlePath "$RUNNER_TEMP/Tests.xcresult" \
+            -destination "id=$udid" -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             CODE_SIGNING_ALLOWED=NO
 
-      - name: Clean up simulator
+      - name: Delete the simulator and derived data
         if: always()
-        continue-on-error: true
-        run: |
-          udid=$(xcrun simctl list devices -j | python3 -c '
-          import json, sys
-          devices = [d for r in json.load(sys.stdin)["devices"].values() for d in r]
-          print(next((d["udid"] for d in devices if d["name"] == "PianoPractice CI"), ""))')
-          if [ -n "$udid" ]; then
-            xcrun simctl shutdown "$udid" 2>/dev/null || true
-            xcrun simctl delete "$udid"
-          fi
-          rm -rf "$RUNNER_TEMP/Tests.xcresult"
+        run: scripts/ci-cleanup.sh

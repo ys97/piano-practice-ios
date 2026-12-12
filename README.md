@@ -169,6 +169,10 @@ CourseScores, Entertainer, HandsWeb, MusicXml, ScoreWebParse, Course, PianoSampl
 
 - **MIDI input:** UMP words fed through `MidiController`'s receive path into `AppState` and the input hub; the loopback guard; screen keys.
 - **Samples:** every bundled sample decodes on iOS with its full length.
-- **Web pages:** OSMD and the robot-hands page in a real `WKWebView`.
+- **Web pages:** OSMD and the robot-hands page in a real `WKWebView`, held in the app's window as the app holds them.
+  WebKit suspends the helper processes of a page whose web view is in no window, IndexedDB included.
 
 UpdateManifestTest is not ported because the update checker is not.
+
+CI (`.github/workflows/ci.yml`) runs the suite on a self-hosted Mac, on a simulator it creates for the job,
+so every run is a first boot. It deletes that simulator and its derived data afterwards.

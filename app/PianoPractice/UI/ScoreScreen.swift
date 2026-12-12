@@ -47,6 +47,7 @@ final class ScoreModel {
     @ObservationIgnored private var recorder: Recorder?
     @ObservationIgnored private var holdChecker: HoldChecker?
     @ObservationIgnored private var task: Task<Void, Never>?
+    @ObservationIgnored private var loadingXml: String?
 
     init(state: AppState) {
         self.state = state
@@ -92,10 +93,12 @@ final class ScoreModel {
 
     func attach(_ t: Tokens) {
         web.onLoaded = { [weak self] l in
+            self?.loadingXml = nil
             self?.state.scoreLoaded(l)
             self?.setLoaded(l)
         }
         web.onError = { [weak self] e in
+            self?.loadingXml = nil
             self?.state.scoreFailed()
             self?.error = e
         }
@@ -129,9 +132,12 @@ final class ScoreModel {
             lastResult = nil
             passedJustNow = false
         }
+        // The piece `attach` sets also arrives as a change: it is already loading.
+        if p.xml == loadingXml { return }
         if let cached = state.loadScoreIfNeeded(p.xml) {
             if loaded == nil { setLoaded(cached) }
         } else {
+            loadingXml = p.xml
             loaded = nil
             rebuild()
         }
