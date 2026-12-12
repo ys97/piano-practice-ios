@@ -18,7 +18,7 @@ jobs:
     # The owner's Mac mini, as in bellterm-ios: GitHub-hosted minutes run out. The deployment
     # target is iOS 27.2, so it needs Xcode 27.2 or later.
     runs-on: [self-hosted, m1]
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:
@@ -29,7 +29,7 @@ jobs:
       - name: Clear what an earlier job left behind
         run: scripts/ci-cleanup.sh
 
-      - name: Test
+      - name: Unit and UI tests on iPhone
         run: |
           export PATH="/opt/homebrew/bin:$PATH"
           xcodebuild -version
@@ -37,11 +37,34 @@ jobs:
           xcodegen
           # A new simulator for every job, so the tests always run on a first boot, and
           # the runner's other devices, which belong to other projects, are left alone.
-          udid=$(xcrun simctl create "PianoPractice CI $GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "iPhone 18 Pro")
+          udid=$(xcrun simctl create "PianoPractice CI $GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT iPhone" "iPhone 18 Pro")
           xcodebuild test -project PianoPractice.xcodeproj -scheme PianoPractice \
             -destination "id=$udid" -derivedDataPath "$RUNNER_TEMP/DerivedData" \
-            CODE_SIGNING_ALLOWED=NO
+            -resultBundlePath "$RUNNER_TEMP/Results/iphone.xcresult" CODE_SIGNING_ALLOWED=NO
+          # The runner has little free disk: this simulator goes before the iPad's is made.
+          xcrun simctl shutdown "$udid" || true
+          xcrun simctl delete "$udid"
 
-      - name: Delete the simulator and derived data
+      - name: Short UI pass on iPad
+        run: |
+          cd app
+          udid=$(xcrun simctl create "PianoPractice CI $GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT iPad" \
+            com.apple.CoreSimulator.SimDeviceType.iPad-Pro-11-inch-M5-12GB)
+          xcodebuild test-without-building -project PianoPractice.xcodeproj -scheme PianoPractice \
+            -destination "id=$udid" -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -only-testing:PianoPracticeUITests/SmokeTests \
+            -resultBundlePath "$RUNNER_TEMP/Results/ipad.xcresult" CODE_SIGNING_ALLOWED=NO
+
+      # The result bundles hold a screenshot of where a UI test failed.
+      - name: Keep the test results of a failed run
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results
+          path: ${{ runner.temp }}/Results
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Delete the simulators, derived data and results
         if: always()
         run: scripts/ci-cleanup.sh

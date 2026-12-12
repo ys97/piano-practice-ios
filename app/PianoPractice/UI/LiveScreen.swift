@@ -28,10 +28,11 @@ struct LiveScreen: View {
                     .accessibilityIdentifier("live_note_title")
                 VStack(alignment: .leading) {
                     Text(chord ?? position ?? (shown.isEmpty ? "弹奏键盘，或点下方琴键" : ""))
-                        .font(.system(size: compact ? 18 : 24, weight: .semibold))
+                        .font(size: compact ? 18 : 24, weight: .semibold)
                         .foregroundStyle(chord != nil ? t.accent : t.text)
+                        .accessibilityIdentifier("live_detail")
                     if chord != nil && position == nil {
-                        Text("\(shown.count) 个音").font(.system(size: 15)).foregroundStyle(t.secondary)
+                        Text("\(shown.count) 个音").font(size: 15).foregroundStyle(t.secondary)
                     }
                 }
                 Spacer()
@@ -43,17 +44,21 @@ struct LiveScreen: View {
         }
         .onInput(state.input) { onsets = onsets.on($0) }
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItem(placement: .topBarLeading) {
                 // Lit while the sustain pedal is down; a filled dot, not just a colour change.
                 let pedal = state.input.pedal
                 Text(pedal ? "● 延音踏板" : "○ 延音踏板")
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(.headline)
                     .foregroundStyle(pedal ? t.accent : t.tertiary)
+                    .fixedSize()
                     .padding(.horizontal, 8)
+                    .accessibilityLabel("延音踏板")
+                    .accessibilityValue(pedal ? "踩下" : "松开")
                     .accessibilityIdentifier("live_pedal")
             }
-            ToolbarSpacer(.fixed, placement: .topBarTrailing)
-        SharedToolbar(state: state)
+            // A status, not a button: no glass under it.
+            .sharedBackgroundVisibility(.hidden)
+            SharedToolbar(state: state)
         }
     }
 }

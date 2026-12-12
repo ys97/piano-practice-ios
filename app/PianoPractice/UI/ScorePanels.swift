@@ -29,8 +29,8 @@ struct Heatmap: View {
                     let ink = level >= 2 ? Color.white : t.ink
                     Button { onPick(m) } label: {
                         VStack(spacing: 0) {
-                            Text("\(m + 1)").font(.system(size: 11)).foregroundStyle(ink.opacity(0.75))
-                            Text(e > 0 ? "\(e)" : "·").font(.system(size: 16, weight: .bold)).foregroundStyle(ink)
+                            Text("\(m + 1)").font(size: 11).foregroundStyle(ink.opacity(0.75))
+                            Text(e > 0 ? "\(e)" : "·").font(size: 16, weight: .bold).foregroundStyle(ink)
                         }
                         .frame(width: 44, height: 44)
                         .background(t.chip.mix(with: t.wrong, by: [0, 0.3, 0.6, 0.95][level]), in: .rect(cornerRadius: 6))
@@ -101,8 +101,8 @@ struct HistorySheet: View {
                             let mode = a.tempoMode ? "按速度 \(a.percent)%" : a.result.rhythm != nil ? "弹性 \(a.percent)%" : "等待模式"
                             let date = Date(timeIntervalSince1970: Double(a.at) / 1000).formatted(.dateTime.month(.defaultDigits).day().hour().minute())
                             Text("\(date) · \(mode) · \(a.hands.zh)" + (a.loop.map { " · 第 \($0.lowerBound + 1)–\($0.upperBound + 1) 小节" } ?? ""))
-                                .font(.system(size: 13)).foregroundStyle(t.secondary)
-                            Text(resultLine(a.result)).font(.system(size: 16, weight: .semibold)).foregroundStyle(t.ink)
+                                .font(size: 13).foregroundStyle(t.secondary)
+                            Text(resultLine(a.result)).font(size: 16, weight: .semibold).foregroundStyle(t.ink)
                         }
                         Spacer()
                         if let rec = a.recording {
@@ -188,7 +188,7 @@ struct RobotHandsWindow: View {
                                 drag = .zero
                             })
                     if robot.planState == .planning {
-                        Text("指法规划中…").font(.system(size: 12)).foregroundStyle(.white)
+                        Text("指法规划中…").font(size: 12).foregroundStyle(.white)
                             .padding(.horizontal, 10).padding(.vertical, 4)
                             .background(.black.opacity(0.65), in: .rect(cornerRadius: 10))
                             .padding(8)

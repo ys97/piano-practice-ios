@@ -102,9 +102,9 @@ final class AppState {
     @ObservationIgnored private(set) var lastLoadedXml: String?
     @ObservationIgnored private(set) var lastLoadedScore: LoadedScore?
 
-    init(defaults: UserDefaults = .standard, dataDir: URL? = nil, loadSamples: Bool = true) {
+    init(defaults: UserDefaults = TestMode.defaults("settings"), dataDir: URL? = nil, loadSamples: Bool = true) {
         prefs = defaults
-        let base = dataDir ?? URL.applicationSupportDirectory
+        let base = dataDir ?? TestMode.dataDir
         store = PracticeStore(dir: base.appending(path: "practice"))
         coursePacks = CoursePacks(dir: base.appending(path: "courses"))
         settings = Self.loadSettings(defaults)
@@ -237,7 +237,8 @@ final class AppState {
 
     func onForeground() {
         audio.start()
-        midi.start()
+        // UI tests play the on-screen keys; a keyboard plugged into the test machine would hide them on a phone.
+        if !TestMode.isOn { midi.start() }
     }
 
     func onBackground() {

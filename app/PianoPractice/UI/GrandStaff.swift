@@ -14,6 +14,13 @@ struct StaffChord {
 
 private typealias M = StaffMetrics
 
+/// The staff's horizontal extent for one drawing: where notes go and where the staff ends.
+private struct Frame {
+    let start: Double
+    let end: Double
+    let rightX: Double
+}
+
 private struct StaffColors {
     let ink: Color
     let line: Color
@@ -29,6 +36,7 @@ struct GrandStaff: View {
     var only: Clef? = nil
     var keySignature = KeySignature.c
     @Environment(\.tokens) private var t
+    @Environment(\.compact) private var compact
 
     var body: some View {
         let colors = StaffColors(ink: t.ink, line: t.ink.opacity(0.55), landmark: t.missed.opacity(0.5), live: t.accent, hit: t.correct, wrong: t.wrong)
@@ -42,12 +50,17 @@ struct GrandStaff: View {
         let keyCount = abs(keySignature.fifths)
         let noteAreaStart = keyCount == 0 ? M.noteAreaStart : max(M.noteAreaStart, M.leftX + 68 + Double(keyCount - 1) * 14 + 32)
         Canvas { ctx, size in
-            let scale = min(size.width / M.width, size.height / (bottom - top))
-            ctx.translateBy(x: (size.width - M.width * scale) / 2, y: (size.height - (bottom - top) * scale) / 2 - top * scale)
+            // On a phone in landscape the staff gets narrower, not smaller: the notes stay as large as the
+            // height allows.
+            let span = bottom - top
+            let width = compact ? min(M.width, max(560 + Double(keyCount) * 12, size.width / max(1, size.height) * span)) : M.width
+            let scale = min(size.width / width, size.height / span)
+            let f = Frame(start: noteAreaStart, end: width - (M.width - M.noteAreaEnd), rightX: width - (M.width - M.rightX))
+            ctx.translateBy(x: (size.width - width * scale) / 2, y: (size.height - span * scale) / 2 - top * scale)
             ctx.scaleBy(x: scale, y: scale)
-            drawStaff(&ctx, colors)
-            if showLandmarks { drawLandmarks(&ctx, colors, noteAreaStart) }
-            for c in chords { drawChord(&ctx, c, colors, noteAreaStart) }
+            drawStaff(&ctx, colors, f)
+            if showLandmarks { drawLandmarks(&ctx, colors, f) }
+            for c in chords { drawChord(&ctx, c, colors, f) }
         }
         .clipped()
         .accessibilityLabel(description)
@@ -76,20 +89,20 @@ struct GrandStaff: View {
         ctx.draw(Text(s).font(.system(size: size, weight: bold ? .semibold : .regular)).foregroundStyle(color), at: CGPoint(x: x, y: y))
     }
 
-    private func drawStaff(_ ctx: inout GraphicsContext, _ c: StaffColors) {
+    private func drawStaff(_ ctx: inout GraphicsContext, _ c: StaffColors, _ f: Frame) {
         let treble = only != .bass
         let bass = only != .treble
         for i in 0..<5 {
             let yt = M.trebleTopY + Double(i) * M.lineSpacing
             let yb = M.bassTopY + Double(i) * M.lineSpacing
-            if treble { line(&ctx, c.line, CGPoint(x: M.leftX, y: yt), CGPoint(x: M.rightX, y: yt), 1.3) }
-            if bass { line(&ctx, c.line, CGPoint(x: M.leftX, y: yb), CGPoint(x: M.rightX, y: yb), 1.3) }
+            if treble { line(&ctx, c.line, CGPoint(x: M.leftX, y: yt), CGPoint(x: f.rightX, y: yt), 1.3) }
+            if bass { line(&ctx, c.line, CGPoint(x: M.leftX, y: yb), CGPoint(x: f.rightX, y: yb), 1.3) }
         }
         let y0 = treble ? M.trebleTopY : M.bassTopY
         let y1 = bass ? M.bassBottomY : M.trebleBottomY
         line(&ctx, c.ink, CGPoint(x: M.leftX, y: y0), CGPoint(x: M.leftX, y: y1), 1.6)
-        line(&ctx, c.ink, CGPoint(x: M.rightX - 6, y: y0), CGPoint(x: M.rightX - 6, y: y1), 1.6)
-        line(&ctx, c.ink, CGPoint(x: M.rightX, y: y0), CGPoint(x: M.rightX, y: y1), 4)
+        line(&ctx, c.ink, CGPoint(x: f.rightX - 6, y: y0), CGPoint(x: f.rightX - 6, y: y1), 1.6)
+        line(&ctx, c.ink, CGPoint(x: f.rightX, y: y0), CGPoint(x: f.rightX, y: y1), 4)
         if treble { drawTrebleClef(&ctx, c.ink, M.leftX + 34, StaffLayout.stepToY(4, .treble)) }
         if bass { drawBassClef(&ctx, c.ink, M.leftX + 32, StaffLayout.stepToY(-4, .bass)) }
         if keySignature.fifths != 0 {
@@ -140,19 +153,19 @@ struct GrandStaff: View {
         circle(&ctx, ink, 3.1, p(22, 8))
     }
 
-    private func drawLandmarks(_ ctx: inout GraphicsContext, _ c: StaffColors, _ noteAreaStart: Double) {
-        let lineStart = max(M.leftX + 76, noteAreaStart - 16)
+    private func drawLandmarks(_ ctx: inout GraphicsContext, _ c: StaffColors, _ f: Frame) {
+        let lineStart = max(M.leftX + 76, f.start - 16)
         for (note, clef) in StaffLayout.landmarks {
             if let only, clef != only { continue }
             let y = StaffLayout.stepToY(note.diatonicStep, clef)
-            line(&ctx, c.landmark, CGPoint(x: lineStart, y: y), CGPoint(x: M.rightX - 54, y: y), 1.2, dash: [4, 5])
-            ctx.fill(Path(roundedRect: CGRect(x: M.rightX - 52, y: y - 8, width: 30, height: 16), cornerRadius: 4), with: .color(c.landmark.opacity(0.16)))
+            line(&ctx, c.landmark, CGPoint(x: lineStart, y: y), CGPoint(x: f.rightX - 54, y: y), 1.2, dash: [4, 5])
+            ctx.fill(Path(roundedRect: CGRect(x: f.rightX - 52, y: y - 8, width: 30, height: 16), cornerRadius: 4), with: .color(c.landmark.opacity(0.16)))
             let letter = Array("CDEFGAB")[note.letter]
-            text(&ctx, "\(letter)\(note.octave)", M.rightX - 37, y, 10, c.landmark.opacity(0.9), bold: true)
+            text(&ctx, "\(letter)\(note.octave)", f.rightX - 37, y, 10, c.landmark.opacity(0.9), bold: true)
         }
     }
 
-    private func drawChord(_ ctx: inout GraphicsContext, _ chord: StaffChord, _ c: StaffColors, _ noteAreaStart: Double) {
+    private func drawChord(_ ctx: inout GraphicsContext, _ chord: StaffChord, _ c: StaffColors, _ f: Frame) {
         let color: Color = switch chord.kind {
         case .live: c.live
         case .target: c.ink
@@ -160,7 +173,7 @@ struct GrandStaff: View {
         case .hit: c.hit
         case .wrong: c.wrong
         }
-        let x = noteAreaStart + chord.x * (M.noteAreaEnd - noteAreaStart)
+        let x = f.start + chord.x * (f.end - f.start)
         let groups = Dictionary(grouping: chord.notes) { chord.clef ?? StaffLayout.autoClef($0) }
         var labelY = Double.nan
         for clef in [Clef.treble, .bass] {

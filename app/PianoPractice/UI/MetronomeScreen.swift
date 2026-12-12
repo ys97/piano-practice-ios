@@ -3,7 +3,7 @@ import SwiftUI
 @MainActor
 @Observable
 final class MetronomeModel {
-    private let prefs = UserDefaults(suiteName: "metronome_prefs")!
+    private let prefs = TestMode.defaults("metronome_prefs")
     private(set) var bpm: Int
     private(set) var beats: Int
     private(set) var unit: Int
@@ -95,59 +95,23 @@ private let bpmPresets = [60, 72, 80, 92, 100, 120]
 
 struct MetronomeScreen: View {
     let state: AppState
-    @State private var model = MetronomeModel()
+    let model: MetronomeModel
     @State private var showOptions = false
     @Environment(\.tokens) private var t
     @Environment(\.compact) private var compact
 
     var body: some View {
         let m = model
+        let signatures = [(2, 4), (3, 4), (4, 4), (6, 8)]
         VStack(spacing: 0) {
-            HStack(spacing: 24) {
-                PaperCard(padding: compact ? 12 : 24) {
-                    HStack(alignment: .lastTextBaseline, spacing: 0) {
-                        Text("\(m.bpm)").font(.system(size: compact ? 64 : 112, weight: .light, design: .serif)).foregroundStyle(t.ink)
-                        Text(" BPM · \(m.beats)/\(m.unit)").font(.system(size: compact ? 18 : 24)).foregroundStyle(t.secondary)
-                    }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityIdentifier("metronome_bpm")
-                    Slider(value: Binding(get: { Double(m.bpm) }, set: { m.setBpm(Int($0.rounded())) }), in: Double(TapTempo.minBpm)...Double(TapTempo.maxBpm))
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(bpmPresets, id: \.self) { p in SoftButton("\(p)", selected: m.bpm == p) { m.setBpm(p) } }
-                        }
-                    }
-                    HStack(spacing: 8) {
-                        ForEach([-5, -1, 1, 5], id: \.self) { d in SoftButton(d > 0 ? "+\(d)" : "−\(-d)") { m.setBpm(m.bpm + d) } }
-                        Spacer()
-                        PrimaryButton("Tap") { if let b = m.tap.tap(nowMillis()) { m.setBpm(b) } }
-                    }
+            GeometryReader { geo in
+                let gap: CGFloat = compact ? 12 : 24
+                HStack(spacing: gap) {
+                    tempoCard
+                        // Wide enough for the six presets on a phone.
+                        .frame(width: max(0, geo.size.width - gap) * 0.56)
+                    beatCard
                 }
-                .frame(maxHeight: .infinity, alignment: .top)
-                PaperCard(padding: compact ? 12 : 24) {
-                    TimelineView(.animation(paused: !m.running)) { ctx in
-                        let position = m.running ? (state.audio.beatPositionAt(HostClock.now()) ?? -1) : -1
-                        BeatLights(beats: m.beats, accent: m.accent, position: position)
-                    }
-                    Spacer().frame(height: compact ? 8 : 20)
-                    if m.detect {
-                        let last = m.hits.last
-                        let mark: Mark = if let last {
-                            abs(last.deviationMs) <= Rhythm.onTimeMs ? .correct : abs(last.deviationMs) <= 60 ? .missed : .wrong
-                        } else { .info }
-                        FeedbackLine(text: last?.verdict ?? (m.running ? "跟着拍子弹任意键" : "开始节拍器后弹键"), mark: mark, size: compact ? 22 : 34)
-                        if !m.hits.isEmpty {
-                            let mean = m.hits.map(\.deviationMs).reduce(0, +) / Double(m.hits.count)
-                            let spread = m.hits.map { abs($0.deviationMs) }.reduce(0, +) / Double(m.hits.count)
-                            Text("最近 \(m.hits.count) 次：平均 \(mean < 0 ? "快" : "慢") \(Int(abs(mean).rounded())) ms，平均偏差 \(Int(spread.rounded())) ms")
-                                .font(.system(size: 16)).foregroundStyle(t.secondary)
-                            DeviationStrip(hits: m.hits)
-                        }
-                    } else {
-                        Text("节奏检测已关闭（选项里可开）").font(.system(size: 16)).foregroundStyle(t.secondary)
-                    }
-                }
-                .frame(maxHeight: .infinity, alignment: .top)
             }
             .padding(.horizontal, 8)
             .padding(.vertical, compact ? 4 : 12)
@@ -157,19 +121,24 @@ struct MetronomeScreen: View {
         .onDisappear { m.stop() }
         .onInput(state.input) { model.on($0) }
         .toolbar {
-            ToolbarItemGroup(placement: .topBarLeading) {
-                ForEach([(2, 4), (3, 4), (4, 4), (6, 8)], id: \.0) { b, u in
-                    Button((m.beats == b && m.unit == u ? "✓ " : "") + "\(b)/\(u)") { m.setTimeSig(b, u) }
+            ToolbarItem(placement: .topBarLeading) {
+                Segments("拍号", signatures.map { "\($0.0)/\($0.1)" }, selected: signatures.firstIndex { $0 == (m.beats, m.unit) }) { i in
+                    m.setTimeSig(signatures[i].0, signatures[i].1)
                 }
+                .accessibilityIdentifier("metronome_signature")
             }
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                Button(m.running ? "停止" : "开始", systemImage: m.running ? "pause.fill" : "play.fill") { m.toggle() }
-                    .labelStyle(.titleAndIcon)
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { m.toggle() } label: { MainActionLabel(m.running ? "停止" : "开始") }
                     .buttonStyle(.glassProminent)
-                Button("节拍器选项", systemImage: "ellipsis") { showOptions = true }
+                    .accessibilityIdentifier("metronome_toggle")
             }
-            ToolbarSpacer(.fixed, placement: .topBarTrailing)
-        SharedToolbar(state: state)
+            // The last to leave a bar too narrow for everything.
+            .visibilityPriority(.high)
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("节拍器选项", systemImage: "ellipsis") { showOptions = true }
+                    .accessibilityIdentifier("metronome_options")
+            }
+            SharedToolbar(state: state)
         }
         .sheet(isPresented: $showOptions) {
             SheetForm(title: "节拍器选项") {
@@ -193,6 +162,81 @@ struct MetronomeScreen: View {
             }
         }
     }
+
+    private var tempoCard: some View {
+        let m = model
+        return PaperCard(padding: compact ? 12 : 24) {
+            HStack(spacing: 0) {
+                HStack(alignment: .lastTextBaseline, spacing: 0) {
+                    Text("\(m.bpm)").font(size: compact ? 60 : 112, weight: .light, design: .serif).foregroundStyle(t.ink)
+                        .accessibilityIdentifier("metronome_bpm")
+                    Text(" BPM · \(m.beats)/\(m.unit)").font(size: compact ? 18 : 24).foregroundStyle(t.secondary)
+                        .accessibilityIdentifier("metronome_meter")
+                }
+                Spacer(minLength: 8)
+                PrimaryButton("Tap") { if let b = m.tap.tap(nowMillis()) { m.setBpm(b) } }
+                    .accessibilityLabel("点按测速")
+                    .accessibilityIdentifier("metronome_tap")
+            }
+            // Fine steps on either side of the slider: down on the left, up on the right.
+            HStack(spacing: 8) {
+                step(-5)
+                step(-1)
+                Slider(value: Binding(get: { Double(m.bpm) }, set: { m.setBpm(Int($0.rounded())) }), in: Double(TapTempo.minBpm)...Double(TapTempo.maxBpm)) {
+                    Text("速度")
+                }
+                .accessibilityValue("每分钟 \(m.bpm) 拍")
+                .accessibilityIdentifier("metronome_slider")
+                step(1)
+                step(5)
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(bpmPresets, id: \.self) { p in
+                        SoftButton("\(p)", selected: m.bpm == p) { m.setBpm(p) }
+                            .accessibilityIdentifier("metronome_preset_\(p)")
+                    }
+                }
+            }
+        }
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
+
+    private func step(_ d: Int) -> some View {
+        SoftButton(d > 0 ? "+\(d)" : "−\(-d)") { model.setBpm(model.bpm + d) }
+            .accessibilityLabel(d > 0 ? "加 \(d)" : "减 \(-d)")
+            .accessibilityIdentifier("metronome_step_\(d)")
+    }
+
+    private var beatCard: some View {
+        let m = model
+        return PaperCard(padding: compact ? 12 : 24) {
+            TimelineView(.animation(paused: !m.running)) { ctx in
+                let position = m.running ? (state.audio.beatPositionAt(HostClock.now()) ?? -1) : -1
+                BeatLights(beats: m.beats, accent: m.accent, position: position)
+            }
+            Spacer().frame(height: compact ? 4 : 20)
+            if m.detect {
+                let last = m.hits.last
+                let mark: Mark = if let last {
+                    abs(last.deviationMs) <= Rhythm.onTimeMs ? .correct : abs(last.deviationMs) <= 60 ? .missed : .wrong
+                } else { .info }
+                FeedbackLine(text: last?.verdict ?? (m.running ? "跟着拍子弹任意键" : "开始节拍器后弹键"), mark: mark, size: compact ? 20 : 34)
+                    .minimumScaleFactor(0.7)
+                    .accessibilityIdentifier("metronome_feedback")
+                if !m.hits.isEmpty {
+                    let mean = m.hits.map(\.deviationMs).reduce(0, +) / Double(m.hits.count)
+                    let spread = m.hits.map { abs($0.deviationMs) }.reduce(0, +) / Double(m.hits.count)
+                    Text("最近 \(m.hits.count) 次：平均 \(mean < 0 ? "快" : "慢") \(Int(abs(mean).rounded())) ms，平均偏差 \(Int(spread.rounded())) ms")
+                        .font(size: compact ? 14 : 16).foregroundStyle(t.secondary)
+                    DeviationStrip(hits: m.hits)
+                }
+            } else {
+                Text("节奏检测已关闭（选项里可开）").font(size: 16).foregroundStyle(t.secondary)
+            }
+        }
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
 }
 
 private struct BeatLights: View {
@@ -205,18 +249,26 @@ private struct BeatLights: View {
     var body: some View {
         let index = position >= 0 ? floorMod(Int(position.rounded(.down)), beats) : -1
         let phase = position >= 0 ? position - position.rounded(.down) : 1
+        let full: CGFloat = compact ? 34 : 52
+        // Shrinks to fit: twelve beats share the width four have.
         HStack(spacing: compact ? 8 : 14) {
             ForEach(0..<beats, id: \.self) { i in
                 let on = i == index
                 let down = i == 0 && accent
-                let size: CGFloat = compact ? (down ? 34 : 26) : (down ? 52 : 40)
                 // The downbeat is bigger and ringed, so it reads without colour.
                 Circle()
                     .fill(on && phase < 0.25 ? t.accent : on ? t.accent.opacity(0.35) : t.chip)
                     .overlay { if down { Circle().stroke(t.ink.opacity(0.6), lineWidth: 3) } }
-                    .frame(width: size, height: size)
+                    .scaleEffect(down ? 1 : 0.76)
+                    .aspectRatio(1, contentMode: .fit)
+                    .frame(maxWidth: full, maxHeight: full)
             }
         }
+        .frame(height: full)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("拍点")
+        .accessibilityValue(index >= 0 ? "第 \(index + 1) 拍，共 \(beats) 拍" : "共 \(beats) 拍")
+        .accessibilityIdentifier("metronome_beats")
     }
 }
 

@@ -8,44 +8,58 @@ func readPicked(_ url: URL) throws -> Data {
     return try Data(contentsOf: url)
 }
 
+/// 教程 state that outlives the page: the chosen pack, the last error, where the list was.
+@MainActor
+@Observable
+final class CourseModel {
+    @ObservationIgnored private let prefs = TestMode.defaults("course_prefs")
+    private(set) var selectedPackId: String?
+    var packVersion = 0
+    var error: String?
+    var topItem: String?
+
+    init() {
+        selectedPackId = prefs.string(forKey: "selected_pack_id")
+    }
+
+    func selectPack(_ id: String?) {
+        selectedPackId = id
+        if let id { prefs.set(id, forKey: "selected_pack_id") } else { prefs.removeObject(forKey: "selected_pack_id") }
+    }
+}
+
 /// 教程: the chosen book's pieces from its index.json with their progress; tapping one opens it in 跟弹.
 struct CourseScreen: View {
     let state: AppState
+    let model: CourseModel
     let onOpen: () -> Void
-    @State private var packVersion = 0
-    @State private var selectedPackId = UserDefaults(suiteName: "course_prefs")!.string(forKey: "selected_pack_id")
-    @State private var error: String?
     @State private var picking = false
     @State private var showPacks = false
     @State private var jumping = false
     @State private var importing = false
-    @State private var topItem: String?
     @Environment(\.tokens) private var t
     @Environment(\.compact) private var compact
-
-    private var coursePrefs: UserDefaults { UserDefaults(suiteName: "course_prefs")! }
+    @Environment(\.horizontalSizeClass) private var width
 
     private func select(_ cb: CourseBook) {
-        error = nil
+        model.error = nil
         if let b = cb.builtin {
-            selectedPackId = nil
-            coursePrefs.removeObject(forKey: "selected_pack_id")
+            model.selectPack(nil)
             state.selectBook(b)
         } else {
-            selectedPackId = cb.id
-            coursePrefs.set(cb.id, forKey: "selected_pack_id")
+            model.selectPack(cb.id)
         }
     }
 
     private func open(_ book: CourseBook, _ entries: [CourseEntry], _ i: Int) {
         if let b = book.builtin {
-            if state.openCourse(b, i) { onOpen() } else { error = "打不开 \(entries[i].file)" }
+            if state.openCourse(b, i) { onOpen() } else { model.error = "打不开 \(entries[i].file)" }
             return
         }
         guard entries.indices.contains(i) else { return }
         let e = entries[i]
         guard let data = state.coursePacks.readScoreData(book, e.file, openBundled: AppState.bundled), let xml = try? MusicXml.decode(data) else {
-            error = "打不开 \(e.file)"
+            model.error = "打不开 \(e.file)"
             return
         }
         state.setPiece(Piece(key: e.storeKey, name: e.label, xml: xml, quarterBpm: e.bpm, hand: e.studentHand))
@@ -56,9 +70,11 @@ struct CourseScreen: View {
     }
 
     var body: some View {
-        let _ = packVersion
+        @Bindable var model = model
+        let _ = model.packVersion
+        let error = model.error
         let allBooks = state.coursePacks.list()
-        let activeBook = allBooks.first { $0.id == selectedPackId } ?? state.book.courseBook
+        let activeBook = allBooks.first { $0.id == model.selectedPackId } ?? state.book.courseBook
         let entries = activeBook.builtin.map(state.course) ?? state.coursePacks.entries(activeBook) { p in AppState.bundled(p).flatMap { String(data: $0, encoding: .utf8) } }
         let settings = state.settings
         let _ = state.store.version
@@ -69,7 +85,7 @@ struct CourseScreen: View {
         let targetIndex = current ?? reviewEntry(entries, { state.store.piece($0.storeKey) }, settings.pass)
         let passed = progress.count { $0.status == .passed }
         let groups = CourseIndex.groups(entries)
-        let inView = topItem.flatMap { id in groups.firstIndex { g in g.members.contains { $0.entry.id == id } || "h-" + (g.members.first?.entry.id ?? "") == id } }
+        let inView = model.topItem.flatMap { id in groups.firstIndex { g in g.members.contains { $0.entry.id == id } || "h-" + (g.members.first?.entry.id ?? "") == id } }
 
         return Group {
             if entries.isEmpty {
@@ -113,7 +129,7 @@ struct CourseScreen: View {
                             .padding(.horizontal, 12)
                             .padding(.bottom, 24)
                         }
-                        .scrollPosition(id: $topItem, anchor: .top)
+                        .scrollPosition(id: $model.topItem, anchor: .top)
                         .sheet(isPresented: $jumping) {
                             NavigationStack {
                                 ScrollView {
@@ -136,25 +152,43 @@ struct CourseScreen: View {
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 if let b = activeBook.builtin {
-                    Segments(Book.allCases.map(\.zh), selected: Book.allCases.firstIndex(of: b)!) { select(Book.allCases[$0].courseBook) }
+                    Segments("教程", Book.allCases.map(\.zh), selected: Book.allCases.firstIndex(of: b)) { select(Book.allCases[$0].courseBook) }
+                        .accessibilityIdentifier("course_book")
                 } else {
                     Button("\(activeBook.zh) ▾") { showPacks = true }
+                        .accessibilityIdentifier("course_book")
                 }
             }
-            ToolbarItem(placement: .topBarLeading) {
-                // A phone bar has no room for the words; the hero card says what the numbers are.
-                Text(compact ? "\(passed)/\(entries.count)" : "已过关 \(passed) / \(entries.count)").foregroundStyle(t.secondary).fixedSize().padding(.horizontal, 8)
+            // A smaller phone's bar has no room for it; the card below counts the same.
+            if width == .regular {
+                ToolbarItem(placement: .topBarLeading) {
+                    Text("已过关 \(passed) / \(entries.count)").font(.subheadline).foregroundStyle(t.secondary).fixedSize().padding(.horizontal, 8)
+                }
+                .sharedBackgroundVisibility(.hidden)
             }
-            .sharedBackgroundVisibility(.hidden)
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                Button((inView.map { groups[$0].title } ?? "目录") + " ▾") { jumping = true }
-                    .disabled(groups.isEmpty)
-                    .accessibilityIdentifier("course_jump")
-                Button("已学到…") { picking = true }.disabled(entries.isEmpty)
+            // On a bar too narrow for everything, the system moves items into 更多, lowest priority first.
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { jumping = true } label: {
+                    // The heading in view; a long one must not push the other items off the bar.
+                    Text((inView.map { groups[$0].title } ?? "目录") + " ▾").lineLimit(1).frame(maxWidth: compact ? 110 : 220)
+                }
+                .disabled(groups.isEmpty)
+                .accessibilityLabel("目录")
+                .accessibilityValue(inView.map { groups[$0].title } ?? "")
+                .accessibilityIdentifier("course_jump")
+            }
+            .visibilityPriority(.high)
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("已学到…") { picking = true }
+                    .disabled(entries.isEmpty)
+                    .accessibilityIdentifier("course_learned")
+            }
+            .visibilityPriority(.low)
+            ToolbarItem(placement: .topBarTrailing) {
                 Button("课程包", systemImage: "ellipsis") { showPacks = true }
+                    .accessibilityIdentifier("course_packs")
             }
-            ToolbarSpacer(.fixed, placement: .topBarTrailing)
-        SharedToolbar(state: state)
+            SharedToolbar(state: state)
         }
         .sheet(isPresented: $picking) {
             SheetForm(title: "已学到哪一首？") {
@@ -196,15 +230,12 @@ struct CourseScreen: View {
                             } label: { RowLabel(b.zh, summary: b.title) }
                                 .tint(.primary)
                             Spacer()
-                            if b.id == activeBook.id { Text("● 当前").font(.system(size: 14, weight: .semibold)).foregroundStyle(t.accent) }
+                            if b.id == activeBook.id { Text("● 当前").font(size: 14, weight: .semibold).foregroundStyle(t.accent) }
                             if b.builtin == nil {
                                 Button("删除", role: .destructive) {
                                     state.coursePacks.delete(b.id)
-                                    if selectedPackId == b.id {
-                                        selectedPackId = nil
-                                        coursePrefs.removeObject(forKey: "selected_pack_id")
-                                    }
-                                    packVersion += 1
+                                    if model.selectedPackId == b.id { model.selectPack(nil) }
+                                    model.packVersion += 1
                                 }
                                 .buttonStyle(.glass)
                             }
@@ -220,13 +251,12 @@ struct CourseScreen: View {
                 do {
                     let url = try result.get()
                     let imported = try state.coursePacks.importZip(fileName: url.lastPathComponent, zipData: readPicked(url))
-                    error = nil
-                    packVersion += 1
-                    selectedPackId = imported.id
-                    coursePrefs.set(imported.id, forKey: "selected_pack_id")
+                    model.error = nil
+                    model.packVersion += 1
+                    model.selectPack(imported.id)
                     showPacks = false
                 } catch {
-                    self.error = "导入失败：\(error.localizedDescription)"
+                    model.error = "导入失败：\(error.localizedDescription)"
                 }
             }
         }
@@ -269,6 +299,7 @@ private struct SectionGrid: View {
                                     if start + k < run.count {
                                         let i = run[start + k]
                                         SectionTile(label: "\(groups[i].number ?? 0)", status: groupStatus(groups[i], progress), here: i == inView) { onPick(i) }
+                                            .accessibilityIdentifier("course_section_\(i)")
                                     } else {
                                         Color.clear.frame(maxWidth: .infinity, minHeight: 44)
                                     }
@@ -279,6 +310,7 @@ private struct SectionGrid: View {
                         FlowLayout(spacing: 6) {
                             ForEach(run, id: \.self) { i in
                                 SectionTile(label: groups[i].title, status: groupStatus(groups[i], progress), here: i == inView, wide: true) { onPick(i) }
+                                    .accessibilityIdentifier("course_section_\(i)")
                             }
                         }
                     }
@@ -302,17 +334,19 @@ private struct SectionTile: View {
         Button(action: onClick) {
             ZStack(alignment: .topTrailing) {
                 HStack(spacing: 6) {
-                    if wide, let glyph { Text(glyph).font(.system(size: 15, weight: .bold)).foregroundStyle(glyphColor) }
-                    Text(label).font(.system(size: wide ? 16 : 17, weight: .medium)).foregroundStyle(here ? t.accent : t.ink).lineLimit(1)
+                    if wide, let glyph { Text(glyph).font(size: 15, weight: .bold).foregroundStyle(glyphColor) }
+                    Text(label).font(size: wide ? 16 : 17, weight: .medium).foregroundStyle(here ? t.accent : t.ink).lineLimit(1)
                 }
                 .frame(maxWidth: wide ? nil : .infinity, minHeight: 44)
                 .padding(.horizontal, wide ? 16 : 0)
-                if !wide, let glyph { Text(glyph).font(.system(size: 11, weight: .bold)).foregroundStyle(glyphColor).padding(.top, 2).padding(.trailing, 4) }
+                if !wide, let glyph { Text(glyph).font(size: 11, weight: .bold).foregroundStyle(glyphColor).padding(.top, 2).padding(.trailing, 4) }
             }
             .background(t.chip, in: .rect(cornerRadius: 14))
             .overlay { if here { RoundedRectangle(cornerRadius: 14).stroke(t.accent, lineWidth: 2) } }
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityValue((status == .passed ? "已过关" : status == .practicing ? "练习中" : "未开始") + (here ? "，当前位置" : ""))
     }
 }
 
@@ -335,18 +369,18 @@ private struct Hero: View {
         PaperCard(padding: compact ? 16 : 24) {
             HStack(spacing: 24) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(book.title).font(.system(size: 15)).foregroundStyle(t.secondary)
+                    Text(book.title).font(size: 15).foregroundStyle(t.secondary)
                     let e = current.map { entries[$0] }
                     Title(e.map { "接下来：\($0.label)" } ?? "全部过关", size: compact ? 26 : 34)
                     if let e, let current {
                         Text(["\(e.key) · \(e.time) · ♩=\(e.bpm)", e.focus].compactMap { $0 }.joined(separator: " · "))
-                            .font(.system(size: 16)).foregroundStyle(t.text).lineLimit(1)
-                        if let m = progress[current].missingLine { Text(m).font(.system(size: 16, weight: .medium)).foregroundStyle(t.missed).lineLimit(1) }
+                            .font(size: 16).foregroundStyle(t.text).lineLimit(2)
+                        if let m = progress[current].missingLine { Text(m).font(size: 16, weight: .medium).foregroundStyle(t.missed).lineLimit(1) }
                     } else if let targetIndex {
-                        Text("推荐复习：\(entries[targetIndex].label)").font(.system(size: 16)).foregroundStyle(t.text).lineLimit(1)
+                        Text("推荐复习：\(entries[targetIndex].label)").font(size: 16).foregroundStyle(t.text).lineLimit(1)
                     }
                     Text("今日 \(stats.todayAttempts) 遍 · 约 \(stats.todayMinutes) 分钟 · 连续 \(stats.streakDays) 天 · 累计命中 \(stats.totalHits) 音")
-                        .font(.system(size: 13)).foregroundStyle(t.secondary).lineLimit(1)
+                        .font(size: 13).foregroundStyle(t.secondary).lineLimit(1)
                     if let error { FeedbackLine(text: error, mark: .wrong, size: 16) }
                 }
                 Spacer(minLength: 0)
@@ -357,13 +391,26 @@ private struct Hero: View {
                 PrimaryButton(current != nil ? "继续练习" : "复习", systemImage: "play.fill", enabled: targetIndex != nil, action: onContinue)
                     .accessibilityIdentifier("course_continue")
             }
-            Ruler(progress: progress, current: current).frame(height: 40).padding(.top, 10)
-            HStack {
-                Text("✓ 已过关  ◐ 练习中  ○ 未开始")
-                Spacer()
-                Text(criteria + "（设置里可改）").lineLimit(1)
+            Ruler(progress: progress, current: current).frame(height: compact ? 28 : 40).padding(.top, compact ? 4 : 10)
+                .accessibilityLabel("全书进度")
+                .accessibilityValue("已过关 \(passed) / \(entries.count)")
+            // The key to the ruler, with how many pieces are in each state.
+            let practicing = progress.count { $0.status == .practicing }
+            let legend = Text("✓ 已过关 \(passed)  ◐ 练习中 \(practicing)  ○ 未开始 \(entries.count - passed - practicing)")
+                .accessibilityIdentifier("course_counts")
+            let rule = Text(criteria + "（设置里可改）")
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    legend.fixedSize()
+                    Spacer(minLength: 12)
+                    rule.fixedSize()
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    legend
+                    rule
+                }
             }
-            .font(.system(size: 13))
+            .font(size: 13)
             .foregroundStyle(t.secondary)
         }
         .padding(.top, 4)
@@ -426,7 +473,7 @@ private struct EntryCard: View {
             PaperCard(padding: 14) {
                 HStack(spacing: 14) {
                     Text(current ? "▶" : p.status.glyph)
-                        .font(.system(size: 20, weight: .bold))
+                        .font(size: 20, weight: .bold)
                         .foregroundStyle(current ? t.accent : statusColor)
                         .frame(width: 48, height: 48)
                         .background(t.chip, in: .capsule)
@@ -434,28 +481,30 @@ private struct EntryCard: View {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 0) {
                             Title(e.label, size: 20)
-                            Text("  \(e.key) · \(e.time) · ♩=\(e.bpm)").font(.system(size: 14)).foregroundStyle(t.secondary).lineLimit(1)
+                            Text("  \(e.key) · \(e.time) · ♩=\(e.bpm)").font(size: 14).foregroundStyle(t.secondary).lineLimit(1)
                         }
                         let tags = [e.title, e.focus, e.teacherPart ? "老师伴奏" : nil, e.studentHand == .left ? "左手曲" : e.studentHand == .right ? "右手曲" : nil].compactMap { $0 }
-                        if !tags.isEmpty { Text(tags.joined(separator: " · ")).font(.system(size: 14)).foregroundStyle(t.text).lineLimit(1) }
+                        if !tags.isEmpty { Text(tags.joined(separator: " · ")).font(size: 14).foregroundStyle(t.text).lineLimit(1) }
                     }
                     Spacer(minLength: 0)
                     VStack(alignment: .trailing, spacing: 2) {
-                        Text("\(p.status.glyph) \(p.status.zh)").font(.system(size: 15, weight: .semibold)).foregroundStyle(statusColor)
+                        Text("\(p.status.glyph) \(p.status.zh)").font(size: 15, weight: .semibold).foregroundStyle(statusColor)
                         // Only attempts that could pass get the main line; practice that can't is muted.
                         if p.manual {
-                            Text([p.resultLine, "手动标记"].compactMap { $0 }.joined(separator: " · ")).font(.system(size: 13)).foregroundStyle(t.secondary)
+                            Text([p.resultLine, "手动标记"].compactMap { $0 }.joined(separator: " · ")).font(size: 13).foregroundStyle(t.secondary)
                         } else if let r = p.resultLine {
-                            Text(r).font(.system(size: 13)).foregroundStyle(t.secondary)
+                            Text(r).font(size: 13).foregroundStyle(t.secondary)
                         } else if let pl = p.practiceLine {
-                            Text(pl).font(.system(size: 12)).foregroundStyle(t.tertiary)
+                            Text(pl).font(size: 12).foregroundStyle(t.tertiary)
                         }
-                        if let m = p.missingLine { Text(m).font(.system(size: 13, weight: .medium)).foregroundStyle(t.missed).lineLimit(1) }
+                        if let m = p.missingLine { Text(m).font(size: 13, weight: .medium).foregroundStyle(t.missed).lineLimit(1) }
                     }
                 }
                 .frame(minHeight: 44)
             }
         }
         .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("course_entry_\(e.id)")
     }
 }

@@ -5,6 +5,11 @@ struct PianoPracticeApp: App {
     @State private var state = AppState()
     @Environment(\.scenePhase) private var phase
 
+    init() {
+        // UI tests assert on what is on screen, not on how it got there.
+        if TestMode.isOn { UIView.setAnimationsEnabled(false) }
+    }
+
     var body: some Scene {
         WindowGroup {
             RootView(state: state, initialTab: AppTab.fromLaunchArguments())
@@ -83,16 +88,32 @@ final class Chrome {
     }
 }
 
+/// The pages' models, kept for the life of the app, so a page is as you left it when you come back to it.
+@MainActor
+final class Pages {
+    let sight = SightModel()
+    let interval = IntervalModel()
+    let metronome = MetronomeModel()
+    let score: ScoreModel
+    let course = CourseModel()
+
+    init(state: AppState) {
+        score = ScoreModel(state: state)
+    }
+}
+
 struct RootView: View {
     let state: AppState
     @State var tab: AppTab
     @State private var chrome = Chrome()
+    @State private var pages: Pages
     @Environment(\.colorScheme) private var systemScheme
     @Environment(\.verticalSizeClass) private var vertical
 
     init(state: AppState, initialTab: AppTab = .live) {
         self.state = state
         _tab = State(initialValue: initialTab)
+        _pages = State(initialValue: Pages(state: state))
     }
 
     private var scheme: ColorScheme? {
@@ -105,14 +126,17 @@ struct RootView: View {
 
     var body: some View {
         let dark = (scheme ?? systemScheme) == .dark
-        // A rail of system glass buttons rather than a tab bar: the iPhone tab bar holds five tabs (two would go
-        // to 更多 behind a second navigation bar), and the iPad's top tab bar or sidebar crowds out the toolbar.
+        // A rail on the leading edge, not the system tab bar: in landscape the tab bar and the navigation bar
+        // together take 142 pt of an iPhone's 402 pt, and the tab bar holds five of the six pages. The rail
+        // spends width instead, and sits under the left thumb.
         HStack(spacing: 0) {
             Rail(tab: $tab)
             NavigationStack { pageChrome(tab, dark: dark) }
                 .id(tab)
         }
         .background(dark ? Tokens.dark.canvas : Tokens.light.canvas)
+        // The landscape layout holds text up to this size. The sheets, attached below, are not limited.
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         // Inside the environment modifiers below, so the sheets get the accent and tokens too.
         .sheet(isPresented: $chrome.showDevices) { DevicesSheet(state: state) }
         .sheet(isPresented: $chrome.showSettings) { SettingsSheet(state: state) }
@@ -123,15 +147,18 @@ struct RootView: View {
         .preferredColorScheme(scheme)
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
+        // The on-screen keys reach the bottom edge: a swipe there should not leave the app at once.
+        .defersSystemGestures(on: .bottom)
         .overlay(alignment: .bottom) {
             if let toast = chrome.toast {
                 Text(toast)
-                    .font(.system(size: 16, weight: .medium))
+                    .font(.callout.weight(.medium))
                     .padding(.horizontal, 20)
                     .padding(.vertical, 12)
                     .glassEffect(.regular, in: .capsule)
                     .padding(.bottom, 72)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .accessibilityIdentifier("toast")
             }
         }
         .animation(.snappy, value: chrome.toast)
@@ -148,52 +175,66 @@ struct RootView: View {
         page(t)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(dark ? Tokens.dark.canvas : Tokens.light.canvas)
-            // The rail names the page; the bar's room goes to the page's own controls.
-            .navigationTitle(t == .live ? t.zh : "")
-            .navigationBarTitleDisplayMode(.inline)
+            // The rail names the page; the bar keeps its width for the page's controls.
+            .navigationTitle(t.zh)
+            .toolbarTitleDisplayMode(.inline)
+            .toolbar(removing: .title)
     }
 
     @ViewBuilder
     private func page(_ t: AppTab) -> some View {
         switch t {
         case .live: LiveScreen(state: state)
-        case .sight: SightReadingScreen(state: state)
-        case .score: ScoreScreen(state: state)
-        case .course: CourseScreen(state: state) { tab = .score }
-        case .interval: IntervalScreen(state: state)
-        case .metronome: MetronomeScreen(state: state)
+        case .sight: SightReadingScreen(state: state, model: pages.sight)
+        case .score: ScoreScreen(state: state, model: pages.score)
+        case .course: CourseScreen(state: state, model: pages.course) { tab = .score }
+        case .interval: IntervalScreen(state: state, model: pages.interval)
+        case .metronome: MetronomeScreen(state: state, model: pages.metronome)
         }
     }
 }
 
-/// The six pages as a rail of system glass buttons; icons only on a phone, as on Android.
+/// The six pages on the leading edge: one glass panel, each page an icon with its name, the current one filled.
 private struct Rail: View {
     @Binding var tab: AppTab
-    @Environment(\.compact) private var compact
+    @Environment(\.tokens) private var t
 
     var body: some View {
-        GlassEffectContainer(spacing: 8) {
-            VStack(spacing: 8) {
-                ForEach(AppTab.allCases) { t in
-                    let button = Button { tab = t } label: {
-                        VStack(spacing: 2) {
-                            Image(systemName: t.systemImage).font(.system(size: 20))
-                            if !compact { Text(t.zh).font(.system(size: 12, weight: .medium)) }
+        GeometryReader { geo in
+            let item = min(64, max(44, (geo.size.height - 28) / CGFloat(AppTab.allCases.count) - 2))
+            VStack(spacing: 2) {
+                ForEach(AppTab.allCases) { page in
+                    let selected = tab == page
+                    Button { tab = page } label: {
+                        VStack(spacing: 3) {
+                            Image(systemName: page.systemImage).font(.system(size: 19)).frame(height: 22)
+                            Text(page.zh).font(.caption2.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8)
                         }
-                        .frame(width: compact ? 44 : 56, height: compact ? 36 : 52)
+                        .foregroundStyle(selected ? t.accent : t.text)
+                        .frame(width: 60, height: item)
+                        .background(selected ? t.accent.opacity(0.18) : .clear, in: .rect(cornerRadius: 18))
+                        .contentShape(.rect)
                     }
-                    .accessibilityLabel(t.zh)
-                    .accessibilityIdentifier("rail_\(t.rawValue)")
-                    if tab == t { button.buttonStyle(.glassProminent) } else { button.buttonStyle(.glass) }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(page.zh)
+                    .accessibilityAddTraits(selected ? [.isSelected] : [])
+                    .accessibilityIdentifier("tab_\(page.rawValue)")
                 }
             }
+            .padding(4)
+            .glassEffect(.regular, in: .rect(cornerRadius: 22))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .padding(.horizontal, 8)
-        .frame(maxHeight: .infinity)
+        .frame(width: 68)
+        .padding(.leading, 4)
+        .padding(.trailing, 8)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("页面")
+        .accessibilityIdentifier("rail")
     }
 }
 
-/// MIDI status and settings, on every page's toolbar.
+/// MIDI status and settings, at the trailing end of every page's toolbar.
 struct SharedToolbar: ToolbarContent {
     let state: AppState
     @Environment(Chrome.self) private var chrome
@@ -201,31 +242,33 @@ struct SharedToolbar: ToolbarContent {
     @Environment(\.tokens) private var t
 
     var body: some ToolbarContent {
-        ToolbarItem(placement: .topBarTrailing) {
-            Button { chrome.showDevices = true } label: { status }
-                .accessibilityIdentifier("midi_status")
-        }
         ToolbarSpacer(.fixed, placement: .topBarTrailing)
-        ToolbarItem(placement: .topBarTrailing) {
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            let (mark, color, text) = status
+            Button { chrome.showDevices = true } label: {
+                HStack(spacing: 6) {
+                    // A filled dot when connected, a ring when waiting, a cross when lost — never colour alone.
+                    Text(mark).font(.body.weight(.bold)).foregroundStyle(color)
+                    // A phone has no room for the device's name; it is one tap away.
+                    Text(compact ? "MIDI" : text).font(.subheadline).lineLimit(1).frame(maxWidth: 140)
+                }
+            }
+            .accessibilityLabel("MIDI 设备")
+            .accessibilityValue(text)
+            .accessibilityIdentifier("midi_status")
             Button("设置", systemImage: "gearshape") { chrome.showSettings = true }
                 .accessibilityIdentifier("settings")
         }
     }
 
-    /// A filled dot when connected, a ring when waiting, a cross when lost — never colour alone.
-    private var status: some View {
+    private var status: (String, Color, String) {
         let midi = state.midi.state
-        let (mark, color, text): (String, Color, String) =
-            if !midi.supported { ("○", t.tertiary, "屏幕键盘") }
-            else if midi.status == .connected { ("●", t.correct, midi.connected?.short ?? "MIDI") }
-            else if midi.status == .connecting { ("◌", t.missed, "正在连接…") }
-            else if midi.status == .lost { ("✗", t.wrong, "已断开") }
-            else { ("○", t.secondary, "未连接 MIDI") }
-        return HStack(spacing: 8) {
-            Text(mark).font(.system(size: 18, weight: .bold)).foregroundStyle(color)
-            // On a phone the glyph alone says it; the name is one tap away.
-            if !compact { Text(text).font(.system(size: 15)).lineLimit(1).frame(maxWidth: 140) }
+        if !midi.supported { return ("○", t.tertiary, "屏幕键盘") }
+        switch midi.status {
+        case .connected: return ("●", t.correct, midi.connected?.short ?? "MIDI")
+        case .connecting: return ("◌", t.missed, "正在连接…")
+        case .lost: return ("✗", t.wrong, "已断开")
+        case .noDevice: return ("○", t.secondary, "未连接 MIDI")
         }
-        .padding(.horizontal, 4)
     }
 }

@@ -61,6 +61,11 @@ final class ScoreModel {
     var measures: Int { loaded?.score.measureCount ?? 1 }
     var loop: Measures? { loopOn && measures > 1 ? loopLo...loopHi : nil }
     var busy: Bool { activity != .idle }
+    /// The measure the wait-mode cursor is in.
+    var measureNow: Int? {
+        guard followMode == .wait, let f = follower, let l = loaded else { return nil }
+        return l.score.steps[safe: f.position]?.measure ?? (f.finished ? l.score.steps.last?.measure : nil)
+    }
     var record: PieceRecord { pieceKey.map(state.store.piece) ?? PieceRecord() }
     var beatUnit: Int { loaded?.score.beatUnit ?? 4 }
     var targetBpm: Int {
@@ -113,6 +118,8 @@ final class ScoreModel {
 
     func detach() {
         setActivity(.idle)
+        // The model outlives the page; the hands and their planning do not.
+        robot = nil
         web.onLoaded = { _ in }
         web.onError = { _ in }
         web.onMeasureTap = { _ in }
@@ -690,18 +697,14 @@ extension Array {
 
 struct ScoreScreen: View {
     let state: AppState
-    @State private var model: ScoreModel
+    let model: ScoreModel
     @State private var showPieces = false
     @State private var showOptions = false
     @State private var showHistory = false
     @State private var picking = false
     @Environment(\.tokens) private var t
     @Environment(\.compact) private var compact
-
-    init(state: AppState) {
-        self.state = state
-        _model = State(initialValue: ScoreModel(state: state))
-    }
+    @Environment(\.horizontalSizeClass) private var width
 
     var body: some View {
         let m = model
@@ -770,11 +773,12 @@ struct ScoreScreen: View {
         let nextCourse = m.piece?.course.flatMap { c in m.passedJustNow && c.index + 1 < state.course(c.book).count ? c : nil }
         return HStack(spacing: 16) {
             if m.oneHand {
-                Text(m.piece?.hand == .left ? "左手曲" : "右手曲").font(.system(size: 16)).foregroundStyle(t.secondary)
+                Text(m.piece?.hand == .left ? "左手曲" : "右手曲").font(size: 16).foregroundStyle(t.secondary)
             } else {
                 // Left, both, right: in the order the hands sit on the keyboard.
                 let order: [HandSelection] = [.left, .both, .right]
-                Segments(order.map(\.zh), selected: order.firstIndex(of: m.hands)!, enabled: !m.busy) { m.handsChoice = order[$0] }
+                Segments("练哪只手", order.map(\.zh), selected: order.firstIndex(of: m.hands), enabled: !m.busy) { m.handsChoice = order[$0] }
+                    .accessibilityIdentifier("score_hands")
             }
             Group {
                 if let c = m.countIn {
@@ -785,6 +789,13 @@ struct ScoreScreen: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityIdentifier("feedback_line")
+            if let at = m.measureNow, m.measures > 1 {
+                // Where the cursor is: the score scrolls, this does not.
+                Text("第 \(at + 1) / \(m.measures) 小节").font(size: compact ? 14 : 16).foregroundStyle(t.secondary).fixedSize()
+                    .accessibilityLabel("进度")
+                    .accessibilityValue("第 \(at + 1) 小节，共 \(m.measures) 小节")
+                    .accessibilityIdentifier("score_progress")
+            }
             if m.loopOn && m.measures > 1 {
                 SoftButton("循环 \(m.loopLo + 1)–\(m.loopHi + 1) ×", enabled: !m.busy) { m.loopOn = false }
                     .accessibilityIdentifier("loop_pill")
@@ -815,7 +826,7 @@ struct ScoreScreen: View {
         .frame(height: compact ? 48 : 72)
     }
 
-    // Only what is used while playing sits on the bar: piece, speed, start / stop, demo. The rest is in 练习选项.
+    // Only what is used while playing sits on the bar: piece, speed, demo, start / stop. The rest is in 练习选项.
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         let m = model
@@ -825,10 +836,15 @@ struct ScoreScreen: View {
                     Image(systemName: "music.note")
                     Text(m.piece?.name ?? "选曲").lineLimit(1)
                 }
-                .frame(maxWidth: compact ? 200 : 320)
+                // A long name is cut short before it pushes MIDI and 设置 off the bar.
+                .frame(maxWidth: !compact ? 320 : width == .regular ? 170 : 110)
             }
             .disabled(m.busy)
+            .accessibilityLabel("曲目")
+            .accessibilityValue(m.piece?.name ?? "")
+            .accessibilityIdentifier("score_piece")
         }
+        .visibilityPriority(.high)
         if let c = m.piece?.course, !compact {
             ToolbarItemGroup(placement: .topBarLeading) {
                 Button("上一首", systemImage: "chevron.backward") { state.openCourse(c.book, c.index - 1) }.disabled(m.busy || c.index <= 0)
@@ -837,38 +853,42 @@ struct ScoreScreen: View {
             }
         }
         ToolbarItem(placement: .topBarLeading) { SpeedControl(model: m) }
-        ToolbarItemGroup(placement: .topBarTrailing) {
-            switch m.activity {
-            case .demo:
-                Button("停止示范", systemImage: "pause.fill") { m.setActivity(.idle) }.labelStyle(.titleAndIcon).buttonStyle(.glassProminent)
-            case .replay:
-                Button("停止回放", systemImage: "pause.fill") { m.setActivity(.idle) }.labelStyle(.titleAndIcon).buttonStyle(.glassProminent)
-            default:
-                if m.followMode != .wait {
-                    Button(m.activity == .run ? "停止" : "开始", systemImage: m.activity == .run ? "pause.fill" : "play.fill") {
-                        m.setActivity(m.activity == .run ? .idle : .run)
-                    }
-                    .labelStyle(.titleAndIcon)
-                    .buttonStyle(.glassProminent)
+        // On a bar too narrow for everything, the system moves items into 更多, lowest priority first.
+        if !m.busy {
+            ToolbarItem(placement: .topBarTrailing) {
+                BarButton("示范", systemImage: "play") { m.setActivity(.demo) }
                     .disabled(m.loaded == nil)
-                } else {
-                    Button(compact ? "从头" : "从头开始", systemImage: "arrow.counterclockwise") { m.restart() }
-                        .labelStyle(.titleAndIcon)
-                        .buttonStyle(.glassProminent)
-                        .disabled(m.loaded == nil)
-                }
+                    .accessibilityIdentifier("score_demo")
             }
-            if !m.busy {
-                Button { m.setActivity(.demo) } label: {
-                    if compact { Image(systemName: "play") } else { Label("示范", systemImage: "play").labelStyle(.titleAndIcon) }
-                }
-                .accessibilityLabel("示范")
-                .disabled(m.loaded == nil)
-            }
-            Button("练习选项", systemImage: "ellipsis") { showOptions = true }
+            .visibilityPriority(.low)
         }
-        ToolbarSpacer(.fixed, placement: .topBarTrailing)
+        // The page's one main action, always in the same corner.
+        ToolbarItem(placement: .topBarTrailing) {
+            Button(action: mainAction) { MainActionLabel(mainTitle) }
+                .buttonStyle(.glassProminent)
+                .disabled(m.loaded == nil)
+                .accessibilityIdentifier("score_main")
+        }
+        .visibilityPriority(.high)
+        ToolbarItem(placement: .topBarTrailing) {
+            Button("练习选项", systemImage: "ellipsis") { showOptions = true }
+                .accessibilityIdentifier("score_options")
+        }
         SharedToolbar(state: state)
+    }
+
+    private var mainTitle: String {
+        switch model.activity {
+        case .demo: "停止示范"
+        case .replay: "停止回放"
+        case .run: "停止"
+        case .idle: model.followMode == .wait ? "从头开始" : "开始"
+        }
+    }
+
+    private func mainAction() {
+        let m = model
+        if m.busy { m.setActivity(.idle) } else if m.followMode == .wait { m.restart() } else { m.setActivity(.run) }
     }
 
     private var piecesSheet: some View {
@@ -887,6 +907,7 @@ struct ScoreScreen: View {
                                 }
                             } label: { RowLabel(imp.name, summary: imp.quarterBpm.map { "♩=\($0)" } ?? "已导入 MusicXML") }
                                 .tint(.primary)
+                                .accessibilityIdentifier("piece_\(imp.key)")
                             Spacer()
                             Button("删除", role: .destructive) { state.store.deleteImport(imp.key) }.buttonStyle(.glass)
                         }
@@ -900,6 +921,7 @@ struct ScoreScreen: View {
                         if let piece = state.builtInPiece(p) { state.setPiece(piece) }
                     } label: { RowLabel(p.zh, summary: "\(p.title) · ♩=\(p.bpm)") }
                         .tint(.primary)
+                        .accessibilityIdentifier("piece_\(p.file)")
                 }
                 Button {
                     showPieces = false
@@ -947,7 +969,7 @@ struct ScoreScreen: View {
                 .disabled(m.measures <= 1 || m.busy)
                 if m.loopOn && m.measures > 1 {
                     VStack(alignment: .leading) {
-                        Text("拖动选择要循环的小节").font(.system(size: 14)).foregroundStyle(.secondary)
+                        Text("拖动选择要循环的小节").font(size: 14).foregroundStyle(.secondary)
                         RangeSlider(lower: Double(m.loopLo), upper: Double(m.loopHi), bounds: 0...Double(m.measures - 1), enabled: !m.busy) { lo, hi in
                             m.setLoop(Int(lo.rounded()), Int(hi.rounded()))
                         }
@@ -1014,23 +1036,28 @@ private struct SpeedControl: View {
         HStack(spacing: 4) {
             Button("−") { if let d = scale.down(bpm) { m.setBpm(d) } }
                 .disabled(m.busy || scale.down(bpm) == nil)
+                .accessibilityLabel("减速")
                 .accessibilityIdentifier("speed_down")
             Button { m.setBpm(atTarget ? scale.slow : scale.target) } label: {
                 VStack(spacing: 0) {
-                    Text("♩ \(bpm)").font(.system(size: compact ? 18 : 20, weight: .light, design: .serif)).foregroundStyle(atTarget ? t.accent : t.ink)
+                    Text("♩ \(bpm)").font(size: compact ? 18 : 20, weight: .light, design: .serif).foregroundStyle(atTarget ? t.accent : t.ink)
                     if !compact {
                         Text(atTarget ? "100% · 原速" : "\(scale.percent(bpm))% · 原速 \(scale.target)")
-                            .font(.system(size: 11)).foregroundStyle(atTarget ? t.accent : t.secondary)
+                            .font(size: 11).foregroundStyle(atTarget ? t.accent : t.secondary)
                     }
                 }
                 .frame(minWidth: compact ? 52 : 72)
             }
             .disabled(m.busy)
+            .accessibilityLabel("速度")
+            .accessibilityValue("每分钟 \(bpm) 拍，原速的 \(scale.percent(bpm))%")
+            .accessibilityHint(atTarget ? "点按回到慢速" : "点按切到原速")
             .accessibilityIdentifier("speed_readout")
             Button("+") { if let u = scale.up(bpm) { m.setBpm(u) } }
                 .disabled(m.busy || scale.up(bpm) == nil)
+                .accessibilityLabel("加速")
                 .accessibilityIdentifier("speed_up")
         }
-        .font(.system(size: 22, weight: .medium))
+        .font(size: 22, weight: .medium)
     }
 }

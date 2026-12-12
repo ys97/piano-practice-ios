@@ -4,7 +4,7 @@ import SwiftUI
 @MainActor
 @Observable
 final class SightModel {
-    private let prefs = UserDefaults(suiteName: "sight_prefs")!
+    private let prefs = TestMode.defaults("sight_prefs")
     private(set) var clef: ClefChoice
     private(set) var range: (Int, Int)
     private(set) var accidentals: Bool
@@ -26,7 +26,7 @@ final class SightModel {
         keySignature = p.string(forKey: "keySignature").flatMap(KeySignature.init(rawValue:)) ?? .c
         mode = p.string(forKey: "sightMode").flatMap(SightMode.init(rawValue:)) ?? .single
         hint = p.bool(forKey: "hint")
-        session = SightReadingSession(SightReadingConfig())
+        session = SightReadingSession(SightReadingConfig(), random: TestMode.random())
         rebuild()
     }
 
@@ -40,7 +40,7 @@ final class SightModel {
     }
 
     private func rebuild() {
-        session = SightReadingSession(SightReadingConfig(clef: clef, lowMidi: range.0, highMidi: range.1, accidentals: accidentals, keySignature: keySignature, mode: mode))
+        session = SightReadingSession(SightReadingConfig(clef: clef, lowMidi: range.0, highMidi: range.1, accidentals: accidentals, keySignature: keySignature, mode: mode), random: TestMode.random())
         wrongKey = nil
         hitFlash = nil
         message = mode == .single ? "看谱弹出第一个音" : "看谱弹出目标\(mode.zh)"
@@ -116,7 +116,7 @@ final class SightModel {
 
 struct SightReadingScreen: View {
     let state: AppState
-    @State private var model = SightModel()
+    let model: SightModel
     @State private var showOptions = false
     @Environment(\.tokens) private var t
     @Environment(\.compact) private var compact
@@ -141,13 +141,15 @@ struct SightReadingScreen: View {
         if let w = m.wrongKey { marks[w] = t.wrong; glyphs[w] = "✗" }
         let avg = session.averageReactionMs.map { String(format: "%.1fs", Double($0) / 1000) } ?? "--"
 
+        let mark: Mark = m.wrongKey != nil ? .wrong : m.message.hasPrefix("正确") || m.message.hasPrefix("已按对") ? .correct : .info
         return VStack(spacing: 0) {
             HStack(spacing: 16) {
-                FeedbackLine(text: m.message, mark: m.wrongKey != nil ? .wrong : m.message.hasPrefix("正确") || m.message.hasPrefix("已按对") ? .correct : .info,
-                             size: compact ? 18 : 26)
+                FeedbackLine(text: m.message, mark: mark, size: compact ? 18 : 26)
+                    .accessibilityIdentifier("sight_feedback")
                 Spacer(minLength: 0)
                 Stats(items: [("✓ 正确", "\(session.correct)"), ("✗ 错误", "\(session.wrong)"), ("正确率", percentText(session.accuracy)),
                               ("连对", "\(session.streak)"), ("平均反应", avg)])
+                    .accessibilityIdentifier("sight_stats")
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
@@ -155,26 +157,39 @@ struct SightReadingScreen: View {
                 .padding(.horizontal, 12)
             if m.hint {
                 Text(target.notes.map { StaffLayout.describe($0.diatonicStep, target.clef) }.joined(separator: " · "))
-                    .font(.system(size: 16)).foregroundStyle(t.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20)
+                    .font(size: 16).foregroundStyle(t.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20)
+                    .accessibilityIdentifier("sight_position")
             }
             Keyboard(state: state, low: min(36, allowed.lowerBound), high: min(96, max(84, allowed.upperBound)), marks: marks, glyphs: glyphs)
         }
         .onInput(state.input) { model.on($0, state.settings) }
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-                Segments(ClefChoice.allCases.map(\.zh), selected: ClefChoice.allCases.firstIndex(of: m.clef)!) { m.setClef(ClefChoice.allCases[$0]) }
+                BarPicker("谱号", ClefChoice.allCases.map(\.zh), selected: ClefChoice.allCases.firstIndex(of: m.clef)) { m.setClef(ClefChoice.allCases[$0]) }
+                    .accessibilityIdentifier("sight_clef")
             }
+            .visibilityPriority(.high)
             ToolbarItem(placement: .topBarLeading) {
-                Button { m.setHint(!m.hint) } label: { Text((m.hint ? "✓ " : "") + "显示音名") }
+                Toggle("显示音名", isOn: Binding(get: { m.hint }, set: { m.setHint($0) }))
+                    .toggleStyle(.button)
+                    .accessibilityIdentifier("sight_hint")
             }
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                Button("听目标音", systemImage: "speaker.wave.2") { state.playReference(target.notes.map(\.midi)) }
-                    .labelStyle(.iconOnly)
+            // On a bar too narrow for everything, the system moves items into 更多, lowest priority first.
+            ToolbarItem(placement: .topBarTrailing) {
+                BarButton("听目标音", systemImage: "speaker.wave.2") { state.playReference(target.notes.map(\.midi)) }
+                    .accessibilityIdentifier("sight_listen")
+            }
+            .visibilityPriority(.low)
+            ToolbarItem(placement: .topBarTrailing) {
                 Button("跳过") { m.skip() }
-                Button("识谱选项", systemImage: "ellipsis") { showOptions = true }
+                    .accessibilityIdentifier("sight_skip")
             }
-            ToolbarSpacer(.fixed, placement: .topBarTrailing)
-        SharedToolbar(state: state)
+            .visibilityPriority(.high)
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("识谱选项", systemImage: "ellipsis") { showOptions = true }
+                    .accessibilityIdentifier("sight_options")
+            }
+            SharedToolbar(state: state)
         }
         .sheet(isPresented: $showOptions) { SightOptions(model: model, naming: s.naming) }
     }
@@ -224,13 +239,19 @@ struct Stats: View {
     @Environment(\.tokens) private var t
 
     var body: some View {
-        if compact {
-            Text(items.map { "\($0.0) \($0.1)" }.joined(separator: "  ")).font(.system(size: 17, weight: .semibold)).foregroundStyle(t.ink).lineLimit(1)
-        } else {
-            HStack(spacing: 0) {
-                ForEach(items.indices, id: \.self) { i in Figure(value: items[i].1, label: items[i].0, size: 30).frame(width: 84) }
+        let line = items.map { "\($0.0) \($0.1)" }.joined(separator: "  ")
+        Group {
+            if compact {
+                Text(line).font(size: 16, weight: .semibold).foregroundStyle(t.ink).lineLimit(1).minimumScaleFactor(0.7)
+            } else {
+                HStack(spacing: 0) {
+                    ForEach(items.indices, id: \.self) { i in Figure(value: items[i].1, label: items[i].0, size: 30).frame(width: 84) }
+                }
             }
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("成绩")
+        .accessibilityValue(line)
     }
 }
 

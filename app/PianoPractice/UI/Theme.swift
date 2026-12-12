@@ -20,6 +20,8 @@ struct Tokens: Equatable {
     let wrong: Color
     let missed: Color
     let hex: [String: String]
+    /// Text on the accent: the dark theme's accent is light, so its text is dark.
+    var onAccent: Color { dark ? canvas : .white }
 
     static let dark = Tokens(
         dark: true, canvas: "18171C", card: "212025", chip: "2C2B2F", ink: "F4F3F1", text: "D6D5D9", secondary: "A9A8AD",
@@ -74,6 +76,46 @@ extension EnvironmentValues {
     }
 }
 
+/// A design size that still follows Dynamic Type.
+private struct ScaledFont: ViewModifier {
+    let size: CGFloat
+    let weight: Font.Weight
+    let design: Font.Design
+    @ScaledMetric(relativeTo: .body) private var unit: CGFloat = 100
+
+    func body(content: Content) -> some View {
+        content.font(.system(size: size * unit / 100, weight: weight, design: design))
+    }
+}
+
+extension View {
+    func font(size: CGFloat, weight: Font.Weight = .regular, design: Font.Design = .default) -> some View {
+        modifier(ScaledFont(size: size, weight: weight, design: design))
+    }
+}
+
+/// A secondary action in the bar: its name where the bar has room (a large phone, an iPad), its icon on a
+/// smaller phone. VoiceOver reads the name either way.
+struct BarButton: View {
+    let title: String
+    let systemImage: String
+    let action: () -> Void
+    @Environment(\.horizontalSizeClass) private var width
+
+    init(_ title: String, systemImage: String, action: @escaping () -> Void) {
+        self.title = title
+        self.systemImage = systemImage
+        self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) {
+            if width == .regular { Text(title) } else { Image(systemName: systemImage) }
+        }
+        .accessibilityLabel(title)
+    }
+}
+
 /// Feedback states. Each one has a colour *and* a shape, so it never relies on red vs green.
 enum Mark {
     case correct, wrong, missed, info
@@ -82,6 +124,15 @@ enum Mark {
         case .correct: "✓"
         case .wrong: "✗"
         case .missed: "○"
+        case .info: ""
+        }
+    }
+
+    var zh: String {
+        switch self {
+        case .correct: "正确"
+        case .wrong: "错误"
+        case .missed: "注意"
         case .info: ""
         }
     }
@@ -106,10 +157,14 @@ struct FeedbackLine: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            if mark != .info { Text(mark.glyph).font(.system(size: size * 1.15, weight: .bold)) }
-            Text(text).font(.system(size: size, weight: .semibold)).lineLimit(lines)
+            if mark != .info { Text(mark.glyph).font(size: size * 1.15, weight: .bold) }
+            Text(text).font(size: size, weight: .semibold).lineLimit(lines)
         }
         .foregroundStyle(mark.color(t))
+        // One element: the sentence, with what the glyph says as its value.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(text)
+        .accessibilityValue(mark.zh)
     }
 }
 
@@ -123,8 +178,8 @@ struct Figure: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Text(value).font(.system(size: size, weight: .light, design: .serif)).foregroundStyle(color ?? t.ink).lineLimit(1)
-            Text(label).font(.system(size: 13)).foregroundStyle(t.secondary).lineLimit(1)
+            Text(value).font(size: size, weight: .light, design: .serif).foregroundStyle(color ?? t.ink).lineLimit(1)
+            Text(label).font(size: 13).foregroundStyle(t.secondary).lineLimit(1)
         }
         .frame(minWidth: 56)
     }
@@ -144,7 +199,7 @@ struct Title: View {
     }
 
     var body: some View {
-        Text(text).font(.system(size: size, weight: .light, design: .serif)).foregroundStyle(color ?? t.ink).lineLimit(1)
+        Text(text).font(size: size, weight: .light, design: .serif).foregroundStyle(color ?? t.ink).lineLimit(1)
     }
 }
 
@@ -168,6 +223,7 @@ struct PrimaryButton: View {
     var systemImage: String?
     var enabled = true
     let action: () -> Void
+    @Environment(\.tokens) private var t
 
     init(_ title: String, systemImage: String? = nil, enabled: Bool = true, action: @escaping () -> Void) {
         self.title = title
@@ -178,13 +234,29 @@ struct PrimaryButton: View {
 
     var body: some View {
         Button(action: action) {
-            Label { Text(title).font(.system(size: 17, weight: .semibold)).lineLimit(1) } icon: {
+            Label { Text(title).font(size: 17, weight: .semibold).lineLimit(1) } icon: {
                 if let systemImage { Image(systemName: systemImage) }
             }
+            .foregroundStyle(enabled ? t.onAccent : t.secondary)
             .frame(minHeight: 32)
         }
         .buttonStyle(.glassProminent)
         .disabled(!enabled)
+    }
+}
+
+/// The label of a page's main action in the bar.
+struct MainActionLabel: View {
+    let title: String
+    @Environment(\.tokens) private var t
+    @Environment(\.isEnabled) private var enabled
+
+    init(_ title: String) {
+        self.title = title
+    }
+
+    var body: some View {
+        Text(title).fontWeight(.semibold).foregroundStyle(enabled ? t.onAccent : t.secondary)
     }
 }
 
@@ -195,6 +267,7 @@ struct SoftButton: View {
     var enabled = true
     var selected = false
     let action: () -> Void
+    @Environment(\.tokens) private var t
 
     init(_ title: String?, systemImage: String? = nil, enabled: Bool = true, selected: Bool = false, action: @escaping () -> Void) {
         self.title = title
@@ -205,19 +278,20 @@ struct SoftButton: View {
     }
 
     var body: some View {
-        let button = Button(action: action) {
-            Group {
-                if let title, let systemImage {
-                    Label(title, systemImage: systemImage)
-                } else if let title {
-                    Text(title)
-                } else if let systemImage {
-                    Image(systemName: systemImage)
-                }
+        let label = Group {
+            if let title, let systemImage {
+                Label(title, systemImage: systemImage)
+            } else if let title {
+                Text(title)
+            } else if let systemImage {
+                Image(systemName: systemImage)
             }
-            .font(.system(size: 16, weight: .medium))
-            .lineLimit(1)
-            .frame(minHeight: 32)
+        }
+        .font(size: 16, weight: .medium)
+        .lineLimit(1)
+        .frame(minHeight: 32)
+        let button = Button(action: action) {
+            if selected && enabled { label.foregroundStyle(t.onAccent) } else { label }
         }
         .disabled(!enabled)
         if selected { button.buttonStyle(.glassProminent) } else { button.buttonStyle(.glass) }
@@ -238,21 +312,23 @@ struct StepButton: View {
 
     var body: some View {
         Button(action: action) {
-            Text(glyph).font(.system(size: 24, weight: .medium)).frame(minWidth: 24, minHeight: 32)
+            Text(glyph).font(size: 24, weight: .medium).frame(minWidth: 24, minHeight: 32)
         }
         .buttonStyle(.glass)
         .disabled(!enabled)
     }
 }
 
-/// A segmented control.
+/// A segmented control. `title` is what VoiceOver calls it.
 struct Segments: View {
+    let title: String
     let items: [String]
-    let selected: Int
+    let selected: Int?
     var enabled = true
     let onSelect: (Int) -> Void
 
-    init(_ items: [String], selected: Int, enabled: Bool = true, onSelect: @escaping (Int) -> Void) {
+    init(_ title: String, _ items: [String], selected: Int?, enabled: Bool = true, onSelect: @escaping (Int) -> Void) {
+        self.title = title
         self.items = items
         self.selected = selected
         self.enabled = enabled
@@ -260,13 +336,46 @@ struct Segments: View {
     }
 
     var body: some View {
-        Picker("", selection: Binding(get: { selected }, set: { onSelect($0) })) {
+        Picker(title, selection: Binding(get: { selected ?? -1 }, set: { onSelect($0) })) {
             ForEach(items.indices, id: \.self) { Text(items[$0]).tag($0) }
         }
         .pickerStyle(.segmented)
         .labelsHidden()
         .disabled(!enabled)
         .fixedSize()
+    }
+}
+
+/// A choice in the bar: side by side where the bar is wide (a large phone, an iPad), a menu on a smaller
+/// phone, where the segments would push other items off the bar.
+struct BarPicker: View {
+    let title: String
+    let items: [String]
+    let selected: Int?
+    let onSelect: (Int) -> Void
+    @Environment(\.horizontalSizeClass) private var width
+
+    init(_ title: String, _ items: [String], selected: Int?, onSelect: @escaping (Int) -> Void) {
+        self.title = title
+        self.items = items
+        self.selected = selected
+        self.onSelect = onSelect
+    }
+
+    var body: some View {
+        if width == .regular {
+            Segments(title, items, selected: selected, onSelect: onSelect)
+        } else {
+            Menu {
+                Picker(title, selection: Binding(get: { selected ?? -1 }, set: { onSelect($0) })) {
+                    ForEach(items.indices, id: \.self) { Text(items[$0]).tag($0) }
+                }
+            } label: {
+                Text((selected.map { items[$0] } ?? title) + " ▾")
+            }
+            .accessibilityLabel(title)
+            .accessibilityValue(selected.map { items[$0] } ?? "")
+        }
     }
 }
 
@@ -303,6 +412,7 @@ struct SheetForm<Content: View>: View {
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
                         Button("完成", systemImage: "checkmark") { dismiss() }
+                            .accessibilityIdentifier("sheet_done")
                     }
                 }
         }

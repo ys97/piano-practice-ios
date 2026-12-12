@@ -137,6 +137,8 @@ final class AudioEngine: @unchecked Sendable {
             engine.attach(node)
             try? engine.connectNode(node, to: engine.mainMixerNode, format: format)
             source = node
+            // UI tests strike keys and run the metronome; the machine they run on stays quiet.
+            if TestMode.isOn { engine.mainMixerNode.outputVolume = 0 }
         }
         running = true
         resume()

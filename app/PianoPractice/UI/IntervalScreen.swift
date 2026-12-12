@@ -3,7 +3,7 @@ import SwiftUI
 @MainActor
 @Observable
 final class IntervalModel {
-    private let prefs = UserDefaults(suiteName: "interval_prefs")!
+    private let prefs = TestMode.defaults("interval_prefs")
     private(set) var mode: IntervalMode
     private(set) var enabled: Set<Interval>
     private(set) var directions: Set<IntervalDirection>
@@ -24,12 +24,12 @@ final class IntervalModel {
         let d = Set((p.stringArray(forKey: "directions") ?? []).compactMap(IntervalDirection.init(rawValue:)))
         directions = d.isEmpty ? [.up] : d
         harmonic = p.bool(forKey: "harmonic")
-        quiz = IntervalQuiz(IntervalConfig())
+        quiz = IntervalQuiz(IntervalConfig(), random: TestMode.random())
         rebuild()
     }
 
     private func rebuild() {
-        quiz = IntervalQuiz(IntervalConfig(mode: mode, intervals: enabled, directions: directions, harmonic: harmonic))
+        quiz = IntervalQuiz(IntervalConfig(mode: mode, intervals: enabled, directions: directions, harmonic: harmonic), random: TestMode.random())
         feedback = nil
         good = false
         wrongKey = nil
@@ -99,7 +99,7 @@ final class IntervalModel {
 
 struct IntervalScreen: View {
     let state: AppState
-    @State private var model = IntervalModel()
+    let model: IntervalModel
     @State private var showOptions = false
     @Environment(\.tokens) private var t
     @Environment(\.compact) private var compact
@@ -137,12 +137,17 @@ struct IntervalScreen: View {
 
         return VStack(spacing: 0) {
             HStack(spacing: 16) {
-                VStack(alignment: .leading) {
+                VStack(alignment: .leading, spacing: 0) {
                     Title(prompt, size: compact ? 20 : 26)
-                    if let f = m.feedback { FeedbackLine(text: f, mark: m.good ? .correct : .wrong, size: compact ? 17 : 22) }
+                        .accessibilityIdentifier("interval_prompt")
+                    if let f = m.feedback {
+                        FeedbackLine(text: f, mark: m.good ? .correct : .wrong, size: compact ? 17 : 22)
+                            .accessibilityIdentifier("interval_feedback")
+                    }
                 }
                 Spacer(minLength: 0)
                 Stats(items: [("✓ 正确", "\(m.quiz.correct)"), ("✗ 错误", "\(m.quiz.wrong)"), ("正确率", percentText(m.quiz.accuracy)), ("连对", "\(m.quiz.streak)")])
+                    .accessibilityIdentifier("interval_stats")
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
@@ -154,6 +159,7 @@ struct IntervalScreen: View {
                     ForEach(Interval.allCases.filter(m.enabled.contains), id: \.self) { iv in
                         SoftButton(iv.zh) { m.onResult(m.quiz.answer(iv), state.settings) }
                             .frame(minWidth: compact ? 64 : 96)
+                            .accessibilityIdentifier("interval_answer_\(iv.rawValue)")
                     }
                 }
                 .padding(.horizontal, 8)
@@ -171,17 +177,27 @@ struct IntervalScreen: View {
         }
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-                Segments(IntervalMode.allCases.map(\.zh), selected: IntervalMode.allCases.firstIndex(of: m.mode)!) { m.setMode(IntervalMode.allCases[$0]) }
+                BarPicker("练习方式", IntervalMode.allCases.map(\.zh), selected: IntervalMode.allCases.firstIndex(of: m.mode)) { m.setMode(IntervalMode.allCases[$0]) }
+                    .accessibilityIdentifier("interval_mode")
             }
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                Button(m.mode == .ear ? "重播" : "听一听", systemImage: "speaker.wave.2") { m.playQuestion() }
-                    .labelStyle(.iconOnly)
-                Button { m.next() } label: { Text("下一题").fontWeight(.semibold) }
+            .visibilityPriority(.high)
+            // On a bar too narrow for everything, the system moves items into 更多, lowest priority first.
+            ToolbarItem(placement: .topBarTrailing) {
+                BarButton(m.mode == .ear ? "重播" : "听一听", systemImage: "speaker.wave.2") { m.playQuestion() }
+                    .accessibilityIdentifier("interval_listen")
+            }
+            .visibilityPriority(.low)
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { m.next() } label: { MainActionLabel("下一题") }
                     .buttonStyle(.glassProminent)
-                Button("音程选项", systemImage: "ellipsis") { showOptions = true }
+                    .accessibilityIdentifier("interval_next")
             }
-            ToolbarSpacer(.fixed, placement: .topBarTrailing)
-        SharedToolbar(state: state)
+            .visibilityPriority(.high)
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("音程选项", systemImage: "ellipsis") { showOptions = true }
+                    .accessibilityIdentifier("interval_options")
+            }
+            SharedToolbar(state: state)
         }
         .sheet(isPresented: $showOptions) {
             SheetForm(title: "音程选项") {

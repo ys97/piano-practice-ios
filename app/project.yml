@@ -57,11 +57,19 @@ targets:
         buildPhase: resources
     dependencies:
       - target: PianoPractice
+  PianoPracticeUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - PianoPracticeUITests
+    dependencies:
+      - target: PianoPractice
 schemes:
   PianoPractice:
     build:
       targets:
         PianoPractice: all
         PianoPracticeTests: [test]
+        PianoPracticeUITests: [test]
     test:
-      targets: [PianoPracticeTests]
+      targets: [PianoPracticeTests, PianoPracticeUITests]

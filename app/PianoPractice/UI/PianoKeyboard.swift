@@ -34,7 +34,8 @@ func keyAt(_ p: CGPoint, _ keys: [KeyRect], _ size: CGSize) -> Int? {
 }
 
 /// Multi-touch keyboard; each finger is tracked so chords and slides work.
-/// `marks` tints keys, e.g. the target or a wrong key.
+/// `marks` tints keys, e.g. the target or a wrong key. `bottomInset` is the part of the keys under the
+/// home indicator: nothing is written there.
 struct PianoKeyboard: View {
     let low: Int
     let high: Int
@@ -44,6 +45,7 @@ struct PianoKeyboard: View {
     var marks: [Int: Color] = [:]
     var naming = NoteNaming.letter
     var glyphs: [Int: String] = [:]
+    var bottomInset: CGFloat = 0
     @Environment(\.tokens) private var t
 
     var body: some View {
@@ -53,6 +55,7 @@ struct PianoKeyboard: View {
             let keys = layoutKeys(low, high, size.width)
             let blackH = size.height * 0.62
             let showAll = (keys.first { !$0.black }?.width ?? 0) > 30
+            let textBottom = size.height - bottomInset - 5
             for k in keys where !k.black {
                 let fill = marks[k.midi] ?? (sounding.contains(k.midi) ? t.accent.opacity(0.55) : ivory)
                 let r = Path(roundedRect: CGRect(x: k.left + 1, y: 0, width: k.width - 2, height: size.height), cornerRadius: 6)
@@ -62,11 +65,11 @@ struct PianoKeyboard: View {
                 if isC || showAll {
                     let label = midiLabel(k.midi, naming, withOctave: isC)
                     ctx.draw(Text(label).font(.system(size: 11)).foregroundStyle(Color(hex: isC ? "222831" : "555B66")),
-                             at: CGPoint(x: k.left + k.width / 2, y: size.height - 6), anchor: .bottom)
+                             at: CGPoint(x: k.left + k.width / 2, y: textBottom), anchor: .bottom)
                 }
                 if let g = glyphs[k.midi] {
                     ctx.draw(Text(g).font(.system(size: 18, weight: .bold)).foregroundStyle(.white),
-                             at: CGPoint(x: k.left + k.width / 2, y: blackH + (size.height - blackH) / 2 - 8))
+                             at: CGPoint(x: k.left + k.width / 2, y: blackH + (textBottom - blackH) / 2 - 6))
                 }
             }
             for k in keys where k.black {
@@ -78,17 +81,21 @@ struct PianoKeyboard: View {
                 }
             }
         }
-        .overlay { TouchSurface(low: low, high: high, onDown: onDown, onUp: onUp) }
-        .accessibilityElement()
-        .accessibilityLabel("屏幕键盘")
-        .accessibilityIdentifier("keyboard")
+        .accessibilityHidden(true)
+        .overlay {
+            TouchSurface(low: low, high: high, naming: naming, sounding: sounding, glyphs: glyphs, onDown: onDown, onUp: onUp)
+        }
     }
 }
 
-/// SwiftUI gestures track one touch; a UIView sees every finger.
+/// SwiftUI gestures track one touch; a UIView sees every finger. It is also where the keys become
+/// accessibility elements: one per key, with its note name and whether it is pressed, hinted or wrong.
 private struct TouchSurface: UIViewRepresentable {
     let low: Int
     let high: Int
+    let naming: NoteNaming
+    let sounding: Set<Int>
+    let glyphs: [Int: String]
     let onDown: (Int) -> Void
     let onUp: (Int) -> Void
 
@@ -96,22 +103,115 @@ private struct TouchSurface: UIViewRepresentable {
         let v = TouchView()
         v.isMultipleTouchEnabled = true
         v.backgroundColor = .clear
+        v.accessibilityIdentifier = "keyboard"
         return v
     }
 
     func updateUIView(_ v: TouchView, context: Context) {
-        v.low = low
-        v.high = high
         v.onDown = onDown
         v.onUp = onUp
+        v.configure(low: low, high: high, naming: naming, sounding: sounding, glyphs: glyphs)
+    }
+
+    final class KeyElement: UIAccessibilityElement {
+        var midi = 0
+        var play: (Int) -> Void = { _ in }
+        /// The key's outline in the keyboard view: a white key is an L or T around its black neighbours.
+        var shape = UIBezierPath()
+
+        // Computed when asked for, so it follows the view wherever layout puts it.
+        override var accessibilityPath: UIBezierPath? {
+            get { (accessibilityContainer as? UIView).map { UIAccessibility.convertToScreenCoordinates(shape, in: $0) } }
+            set {}
+        }
+
+        override var accessibilityFrame: CGRect {
+            get { accessibilityPath?.bounds ?? .zero }
+            set {}
+        }
+
+        // VoiceOver's double tap strikes the key.
+        override func accessibilityActivate() -> Bool {
+            play(midi)
+            return true
+        }
     }
 
     final class TouchView: UIView {
-        var low = 36
-        var high = 84
         var onDown: (Int) -> Void = { _ in }
         var onUp: (Int) -> Void = { _ in }
+        private var low = 36
+        private var high = 84
+        private var naming = NoteNaming.letter
+        private var sounding: Set<Int> = []
+        private var glyphs: [Int: String] = [:]
         private var active: [ObjectIdentifier: Int] = [:]
+        private var elements: [KeyElement] = []
+
+        func configure(low: Int, high: Int, naming: NoteNaming, sounding: Set<Int>, glyphs: [Int: String]) {
+            let rebuild = low != self.low || high != self.high || naming != self.naming || elements.isEmpty
+            self.low = low
+            self.high = high
+            self.naming = naming
+            self.sounding = sounding
+            self.glyphs = glyphs
+            if rebuild { buildElements() }
+            refreshElements()
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            refreshElements()
+        }
+
+        override func safeAreaInsetsDidChange() {
+            super.safeAreaInsetsDidChange()
+            refreshElements()
+        }
+
+        private func buildElements() {
+            elements = (low...high).map { midi in
+                let e = KeyElement(accessibilityContainer: self)
+                e.midi = midi
+                e.accessibilityIdentifier = "key_\(midi)"
+                e.accessibilityLabel = midiLabel(midi, naming)
+                e.accessibilityTraits = .button
+                e.play = { [weak self] m in
+                    self?.onDown(m)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self?.onUp(m) }
+                }
+                return e
+            }
+            accessibilityElements = elements
+        }
+
+        private func refreshElements() {
+            let blackH = bounds.height * 0.62
+            // The part of the keys under the home indicator is left out: a touch there belongs to the system first.
+            let bottom = bounds.height - safeAreaInsets.bottom
+            let frames = Dictionary(uniqueKeysWithValues: layoutKeys(low, high, bounds.width).map { ($0.midi, $0) })
+            for e in elements {
+                guard let k = frames[e.midi] else { continue }
+                if k.black {
+                    e.shape = UIBezierPath(rect: CGRect(x: k.left, y: 0, width: k.width, height: blackH))
+                } else {
+                    // Full width below the black keys; above, what its black neighbours leave of it. The
+                    // middle of the outline is always the key's own, so a tap there strikes it.
+                    let right = k.left + k.width
+                    let l = frames[e.midi - 1].flatMap { $0.black ? $0.left + $0.width : nil } ?? k.left
+                    let r = frames[e.midi + 1].flatMap { $0.black ? $0.left : nil } ?? right
+                    let p = UIBezierPath()
+                    p.move(to: CGPoint(x: l, y: 0))
+                    for (x, y) in [(r, 0), (r, blackH), (right, blackH), (right, bottom), (k.left, bottom), (k.left, blackH), (l, blackH)] {
+                        p.addLine(to: CGPoint(x: x, y: y))
+                    }
+                    p.close()
+                    e.shape = p
+                }
+                let state = [sounding.contains(e.midi) ? "按下" : nil, glyphs[e.midi] == "•" ? "提示" : nil, glyphs[e.midi] == "✗" ? "错音" : nil]
+                e.accessibilityValue = state.compactMap { $0 }.joined(separator: " ")
+            }
+        }
 
         private func update(_ touches: Set<UITouch>, ended: Bool) {
             let keys = layoutKeys(low, high, bounds.width)
@@ -138,7 +238,8 @@ private struct TouchSurface: UIViewRepresentable {
 }
 
 /// The on-screen keyboard wired to the app's input. Hidden on a phone with a MIDI keyboard plugged in,
-/// where the score needs the room more than the on-screen keys.
+/// where the score needs the room more than the on-screen keys. The keys run to the bottom edge of the
+/// screen, past the home indicator's inset.
 struct Keyboard: View {
     let state: AppState
     var low = 36
@@ -150,13 +251,16 @@ struct Keyboard: View {
 
     var body: some View {
         if !isKeyboardHidden(compact: compact, midiConnected: state.midi.state.connected != nil) {
-            PianoKeyboard(
-                low: low, high: high, sounding: state.input.sounding, onDown: state.screenKeyDown, onUp: state.screenKeyUp,
-                marks: marks, naming: state.settings.naming, glyphs: glyphs,
-            )
-            .frame(height: compact ? min(height, 84) : height)
+            GeometryReader { geo in
+                PianoKeyboard(
+                    low: low, high: high, sounding: state.input.sounding, onDown: state.screenKeyDown, onUp: state.screenKeyUp,
+                    marks: marks, naming: state.settings.naming, glyphs: glyphs, bottomInset: geo.safeAreaInsets.bottom,
+                )
+                .ignoresSafeArea(.container, edges: .bottom)
+            }
+            .frame(height: compact ? min(height, 80) : height)
             .padding(.horizontal, 8)
-            .padding(.vertical, compact ? 2 : 6)
+            .padding(.top, compact ? 2 : 6)
         }
     }
 }

@@ -31,6 +31,7 @@ struct DevicesSheet: View {
             Section("蓝牙 MIDI") {
                 Button { showBluetooth = true } label: { RowLabel("扫描蓝牙 MIDI 键盘", summary: "连接后会出现在上面的列表里") }
                     .tint(.primary)
+                    .accessibilityIdentifier("devices_bluetooth")
             }
         }
         .sheet(isPresented: $showBluetooth) { BluetoothMidiView().ignoresSafeArea() }
@@ -64,13 +65,16 @@ struct SettingsSheet: View {
                     ForEach(Appearance.allCases, id: \.self) { Text($0.zh).tag($0) }
                 }
                 .pickerStyle(.segmented)
+                .accessibilityIdentifier("settings_appearance")
                 Picker("音名", selection: binding(\.naming)) {
                     Text("C D E").tag(NoteNaming.letter)
                     Text("do re mi").tag(NoteNaming.solfege)
                 }
                 .pickerStyle(.segmented)
+                .accessibilityIdentifier("settings_naming")
                 StepperRow(title: "谱面大小 %", value: binding(\.scoreZoom), range: 80...140, step: 10)
                 Toggle(isOn: binding(\.preferFlat)) { RowLabel("黑键用降号拼写", summary: "D♭ 而不是 C♯") }
+                    .accessibilityIdentifier("settings_prefer_flat")
                 Toggle(isOn: binding(\.showLandmarks)) { RowLabel("锚点辅助线", summary: "C3 · F3 · C4 · G4 · C5") }
                 Toggle(isOn: binding(\.showHands)) { RowLabel("示范时显示机器手", summary: "跟弹示范时谱面上俯视的双手动画，标出指法") }
                 Toggle(isOn: binding(\.monitorInput)) { RowLabel("App 跟随 MIDI 输入发声", summary: "键盘没有喇叭时打开") }

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Removes what a CI job leaves on the runner: its simulators and its derived data.
+# Removes what a CI job leaves on the runner: its simulators, its derived data and its test results.
 # The runner outlives the job and has little free disk, so the workflow runs this before the
 # tests (a cancelled job may have left things behind) and after them, also when they fail.
 set -eu
@@ -14,4 +14,4 @@ for devices in json.load(sys.stdin)["devices"].values():
     xcrun simctl delete "$udid"
 done
 
-rm -rf "$RUNNER_TEMP/DerivedData"
+rm -rf "$RUNNER_TEMP/DerivedData" "$RUNNER_TEMP/Results"
