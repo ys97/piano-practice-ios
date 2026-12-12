@@ -1,0 +1,54 @@
+[
+  {
+    "id": "prep-01",
+    "number": null,
+    "label": "预备练习 1",
+    "file": "beyer/sample-drills.musicxml",
+    "key": "C",
+    "time": "4/4",
+    "bpm": 80,
+    "teacherPart": false,
+    "focus": "右手五指，带反复和拍号变化（测试样例）",
+    "source": "https://example.invalid/test-fixture",
+    "license": "CC0",
+    "hand": "right"
+  },
+  {
+    "id": "beyer-001-theme",
+    "number": 1,
+    "label": "第1条 主题",
+    "file": "beyer/sample-teacher.musicxml",
+    "key": "C",
+    "time": "4/4",
+    "bpm": 96,
+    "teacherPart": true,
+    "focus": "双手同音，老师伴奏（测试样例）",
+    "source": "https://example.invalid/test-fixture",
+    "license": "CC0"
+  },
+  {
+    "id": "beyer-001-v01",
+    "number": 1,
+    "label": "第1条 变奏1",
+    "file": "beyer/sample-teacher.musicxml",
+    "key": "C",
+    "time": "4/4",
+    "bpm": 96,
+    "teacherPart": true,
+    "source": "https://example.invalid/test-fixture",
+    "license": "CC0"
+  },
+  {
+    "id": "beyer-003",
+    "number": 3,
+    "label": "第3条",
+    "file": "beyer/sample-drills.musicxml",
+    "key": "a",
+    "time": "3/4",
+    "bpm": 100,
+    "teacherPart": false,
+    "focus": "左手进入低音谱表",
+    "source": "https://example.invalid/test-fixture",
+    "license": "Public Domain"
+  }
+]

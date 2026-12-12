@@ -1,0 +1,126 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 3.1 Partwise//EN" "http://www.musicxml.org/dtds/partwise.dtd">
+<score-partwise version="3.1">
+  <work><work-title>小汤1 鬼脸</work-title></work>
+  <identification>
+    <creator type="composer">John Thompson</creator>
+    <rights>© 1955 The Willis Music Co. (private use)</rights>
+    <encoding><software>tools/course/build.py</software></encoding>
+    <source>John Thompson's Easiest Piano Course, Part One — The Willis Music Co., W.M.Co. 7259 (1955), owner's copy, p. 24</source>
+  </identification>
+  <part-list>
+    <score-part id="P1"><part-name>Piano</part-name></score-part>
+  </part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes><divisions>24</divisions><key><fifths>0</fifths><mode>major</mode></key><time><beats>3</beats><beat-type>4</beat-type></time><staves>2</staves><clef number="1"><sign>G</sign><line>2</line></clef><clef number="2"><sign>F</sign><line>4</line></clef></attributes>
+      <note print-object="no"><rest/><duration>48</duration><voice>1</voice><type>half</type><staff>1</staff></note>
+      <note><pitch><step>E</step><octave>4</octave></pitch><duration>24</duration><voice>1</voice><type>quarter</type><staff>1</staff><notations><technical><fingering>3</fingering></technical></notations></note>
+      <backup><duration>72</duration></backup>
+      <note><pitch><step>C</step><octave>4</octave></pitch><duration>48</duration><voice>5</voice><type>half</type><staff>2</staff><notations><technical><fingering placement="below">1</fingering></technical></notations></note>
+      <note print-object="no"><rest/><duration>24</duration><voice>5</voice><type>quarter</type><staff>2</staff></note>
+    </measure>
+    <measure number="2">
+      <note><pitch><step>C</step><octave>4</octave></pitch><duration>48</duration><voice>1</voice><type>half</type><staff>1</staff></note>
+      <note print-object="no"><rest/><duration>24</duration><voice>1</voice><type>quarter</type><staff>1</staff></note>
+      <backup><duration>72</duration></backup>
+      <note print-object="no"><rest/><duration>48</duration><voice>5</voice><type>half</type><staff>2</staff></note>
+      <note><pitch><step>G</step><octave>3</octave></pitch><duration>24</duration><voice>5</voice><type>quarter</type><staff>2</staff><notations><technical><fingering placement="below">4</fingering></technical></notations></note>
+    </measure>
+    <measure number="3">
+      <note print-object="no"><rest/><duration>48</duration><voice>1</voice><type>half</type><staff>1</staff></note>
+      <note><pitch><step>E</step><octave>4</octave></pitch><duration>24</duration><voice>1</voice><type>quarter</type><staff>1</staff></note>
+      <backup><duration>72</duration></backup>
+      <note><pitch><step>C</step><octave>4</octave></pitch><duration>48</duration><voice>5</voice><type>half</type><staff>2</staff></note>
+      <note print-object="no"><rest/><duration>24</duration><voice>5</voice><type>quarter</type><staff>2</staff></note>
+    </measure>
+    <measure number="4">
+      <note><pitch><step>C</step><octave>4</octave></pitch><duration>48</duration><voice>1</voice><type>half</type><staff>1</staff></note>
+      <note print-object="no"><rest/><duration>24</duration><voice>1</voice><type>quarter</type><staff>1</staff></note>
+      <backup><duration>72</duration></backup>
+      <note print-object="no"><rest/><duration>48</duration><voice>5</voice><type>half</type><staff>2</staff></note>
+      <note><pitch><step>G</step><octave>3</octave></pitch><duration>24</duration><voice>5</voice><type>quarter</type><staff>2</staff></note>
+    </measure>
+    <measure number="5">
+      <note print-object="no"><rest/><duration>48</duration><voice>1</voice><type>half</type><staff>1</staff></note>
+      <note><pitch><step>D</step><octave>4</octave></pitch><duration>24</duration><voice>1</voice><type>quarter</type><staff>1</staff></note>
+      <backup><duration>72</duration></backup>
+      <note><pitch><step>C</step><octave>4</octave></pitch><duration>48</duration><voice>5</voice><type>half</type><staff>2</staff></note>
+      <note print-object="no"><rest/><duration>24</duration><voice>5</voice><type>quarter</type><staff>2</staff></note>
+    </measure>
+    <measure number="6">
+      <note><pitch><step>E</step><octave>4</octave></pitch><duration>24</duration><voice>1</voice><type>quarter</type><staff>1</staff></note>
+      <note><pitch><step>D</step><octave>4</octave></pitch><duration>24</duration><voice>1</voice><type>quarter</type><staff>1</staff></note>
+      <note><pitch><step>C</step><octave>4</octave></pitch><duration>24</duration><voice>1</voice><type>quarter</type><staff>1</staff></note>
+      <backup><duration>72</duration></backup>
+      <note print-object="no"><rest/><duration>72</duration><voice>5</voice><type>half</type><dot/><staff>2</staff></note>
+    </measure>
+    <measure number="7">
+      <note print-object="no"><rest/><duration>48</duration><voice>1</voice><type>half</type><staff>1</staff></note>
+      <note><pitch><step>C</step><octave>4</octave></pitch><duration>24</duration><voice>1</voice><type>quarter</type><staff>1</staff></note>
+      <backup><duration>72</duration></backup>
+      <note><pitch><step>B</step><octave>3</octave></pitch><duration>48</duration><voice>5</voice><type>half</type><staff>2</staff></note>
+      <note print-object="no"><rest/><duration>24</duration><voice>5</voice><type>quarter</type><staff>2</staff></note>
+    </measure>
+    <measure number="8">
+      <note><pitch><step>D</step><octave>4</octave></pitch><duration>24</duration><voice>1</voice><type>quarter</type><staff>1</staff></note>
+      <note print-object="no"><rest/><duration>48</duration><voice>1</voice><type>half</type><staff>1</staff></note>
+      <backup><duration>72</duration></backup>
+      <note print-object="no"><rest/><duration>24</duration><voice>5</voice><type>quarter</type><staff>2</staff></note>
+      <note><pitch><step>B</step><octave>3</octave></pitch><duration>24</duration><voice>5</voice><type>quarter</type><staff>2</staff><notations><technical><fingering placement="below">2</fingering></technical></notations></note>
+      <note><pitch><step>A</step><octave>3</octave></pitch><duration>24</duration><voice>5</voice><type>quarter</type><staff>2</staff></note>
+    </measure>
+    <measure number="9">
+      <note print-object="no"><rest/><duration>48</duration><voice>1</voice><type>half</type><staff>1</staff></note>
+      <note><pitch><step>E</step><octave>4</octave></pitch><duration>24</duration><voice>1</voice><type>quarter</type><staff>1</staff><notations><technical><fingering>3</fingering></technical></notations></note>
+      <backup><duration>72</duration></backup>
+      <note><pitch><step>C</step><octave>4</octave></pitch><duration>48</duration><voice>5</voice><type>half</type><staff>2</staff></note>
+      <note print-object="no"><rest/><duration>24</duration><voice>5</voice><type>quarter</type><staff>2</staff></note>
+    </measure>
+    <measure number="10">
+      <note><pitch><step>C</step><octave>4</octave></pitch><duration>48</duration><voice>1</voice><type>half</type><staff>1</staff></note>
+      <note print-object="no"><rest/><duration>24</duration><voice>1</voice><type>quarter</type><staff>1</staff></note>
+      <backup><duration>72</duration></backup>
+      <note print-object="no"><rest/><duration>48</duration><voice>5</voice><type>half</type><staff>2</staff></note>
+      <note><pitch><step>G</step><octave>3</octave></pitch><duration>24</duration><voice>5</voice><type>quarter</type><staff>2</staff></note>
+    </measure>
+    <measure number="11">
+      <note print-object="no"><rest/><duration>48</duration><voice>1</voice><type>half</type><staff>1</staff></note>
+      <note><pitch><step>E</step><octave>4</octave></pitch><duration>24</duration><voice>1</voice><type>quarter</type><staff>1</staff></note>
+      <backup><duration>72</duration></backup>
+      <note><pitch><step>C</step><octave>4</octave></pitch><duration>48</duration><voice>5</voice><type>half</type><staff>2</staff></note>
+      <note print-object="no"><rest/><duration>24</duration><voice>5</voice><type>quarter</type><staff>2</staff></note>
+    </measure>
+    <measure number="12">
+      <note><pitch><step>C</step><octave>4</octave></pitch><duration>48</duration><voice>1</voice><type>half</type><staff>1</staff></note>
+      <note print-object="no"><rest/><duration>24</duration><voice>1</voice><type>quarter</type><staff>1</staff></note>
+      <backup><duration>72</duration></backup>
+      <note print-object="no"><rest/><duration>48</duration><voice>5</voice><type>half</type><staff>2</staff></note>
+      <note><pitch><step>G</step><octave>3</octave></pitch><duration>24</duration><voice>5</voice><type>quarter</type><staff>2</staff></note>
+    </measure>
+    <measure number="13">
+      <note><pitch><step>C</step><octave>4</octave></pitch><duration>24</duration><voice>1</voice><type>quarter</type><staff>1</staff></note>
+      <note><pitch><step>D</step><octave>4</octave></pitch><duration>24</duration><voice>1</voice><type>quarter</type><staff>1</staff></note>
+      <note><pitch><step>E</step><octave>4</octave></pitch><duration>24</duration><voice>1</voice><type>quarter</type><staff>1</staff></note>
+      <backup><duration>72</duration></backup>
+      <note print-object="no"><rest/><duration>72</duration><voice>5</voice><type>half</type><dot/><staff>2</staff></note>
+    </measure>
+    <measure number="14">
+      <note><pitch><step>D</step><octave>4</octave></pitch><duration>48</duration><voice>1</voice><type>half</type><staff>1</staff></note>
+      <note><pitch><step>E</step><octave>4</octave></pitch><duration>24</duration><voice>1</voice><type>quarter</type><staff>1</staff></note>
+      <backup><duration>72</duration></backup>
+      <note print-object="no"><rest/><duration>72</duration><voice>5</voice><type>half</type><dot/><staff>2</staff></note>
+    </measure>
+    <measure number="15">
+      <note><pitch><step>C</step><octave>4</octave></pitch><duration>72</duration><voice>1</voice><type>half</type><dot/><staff>1</staff></note>
+      <backup><duration>72</duration></backup>
+      <note print-object="no"><rest/><duration>72</duration><voice>5</voice><type>half</type><dot/><staff>2</staff></note>
+    </measure>
+    <measure number="16">
+      <note print-object="no"><rest/><duration>72</duration><voice>1</voice><type>half</type><dot/><staff>1</staff></note>
+      <backup><duration>72</duration></backup>
+      <note><pitch><step>C</step><octave>4</octave></pitch><duration>72</duration><voice>5</voice><type>half</type><dot/><staff>2</staff></note>
+      <barline location="right"><bar-style>light-heavy</bar-style></barline>
+    </measure>
+  </part>
+</score-partwise>

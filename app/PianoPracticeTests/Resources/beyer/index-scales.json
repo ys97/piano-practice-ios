@@ -1,0 +1,76 @@
+[
+  {
+    "file": "beyer/sample-drills.musicxml",
+    "key": "C",
+    "time": "4/4",
+    "bpm": 80,
+    "teacherPart": false,
+    "source": "https://example.invalid/test-fixture",
+    "license": "CC0",
+    "id": "prep-01",
+    "number": null,
+    "label": "预备练习 1（右手）",
+    "hand": "right"
+  },
+  {
+    "file": "beyer/sample-drills.musicxml",
+    "key": "C",
+    "time": "4/4",
+    "bpm": 80,
+    "teacherPart": false,
+    "source": "https://example.invalid/test-fixture",
+    "license": "CC0",
+    "id": "prep-02",
+    "number": null,
+    "label": "预备练习 2（左手）",
+    "hand": "left"
+  },
+  {
+    "file": "beyer/sample-drills.musicxml",
+    "key": "C",
+    "time": "4/4",
+    "bpm": 80,
+    "teacherPart": false,
+    "source": "https://example.invalid/test-fixture",
+    "license": "CC0",
+    "id": "beyer-001-theme",
+    "number": 1,
+    "label": "第1条 主题"
+  },
+  {
+    "file": "beyer/sample-drills.musicxml",
+    "key": "C",
+    "time": "4/4",
+    "bpm": 80,
+    "teacherPart": false,
+    "source": "https://example.invalid/test-fixture",
+    "license": "CC0",
+    "id": "beyer-109",
+    "number": 109,
+    "label": "第109条"
+  },
+  {
+    "file": "beyer/sample-drills.musicxml",
+    "key": "C",
+    "time": "4/4",
+    "bpm": 80,
+    "teacherPart": false,
+    "source": "https://example.invalid/test-fixture",
+    "license": "CC0",
+    "id": "scale-01",
+    "number": null,
+    "label": "音阶 C 大调"
+  },
+  {
+    "file": "beyer/sample-drills.musicxml",
+    "key": "C",
+    "time": "4/4",
+    "bpm": 80,
+    "teacherPart": false,
+    "source": "https://example.invalid/test-fixture",
+    "license": "CC0",
+    "id": "scale-02",
+    "number": null,
+    "label": "音阶 G 大调"
+  }
+]

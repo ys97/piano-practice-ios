@@ -1,0 +1,23 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --paper: #fffdf8; --wrong: #c2410c; --missed: #b7791f; --tag-bg: rgba(255, 255, 255, .92); }
+  html, body { margin: 0; background: var(--paper); }
+  #wrap { position: relative; padding-bottom: 40px; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  .tag {
+    position: absolute; transform: translateX(-50%); white-space: nowrap; pointer-events: none;
+    font: 700 15px sans-serif; border-radius: 7px; padding: 1px 5px; background: var(--tag-bg);
+  }
+  .tag.wrong { color: var(--wrong); border: 1.5px solid var(--wrong); }
+  .tag.missed { color: var(--missed); border: 1.5px dashed var(--missed); }
+</style>
+</head>
+<body>
+<div id="wrap"><div id="osmd"></div></div>
+<script src="osmd/opensheetmusicdisplay.min.js"></script>
+<script src="score.js"></script>
+</body>
+</html>

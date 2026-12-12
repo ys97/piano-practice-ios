@@ -1,0 +1,38 @@
+[
+  {
+    "file": "twinkle.musicxml",
+    "title": "Twinkle, Twinkle, Little Star",
+    "zh": "小星星",
+    "bpm": 90
+  },
+  {
+    "file": "mary.musicxml",
+    "title": "Mary Had a Little Lamb",
+    "zh": "玛丽有只小羊羔",
+    "bpm": 96
+  },
+  {
+    "file": "ode-to-joy.musicxml",
+    "title": "Ode to Joy",
+    "zh": "欢乐颂",
+    "bpm": 100
+  },
+  {
+    "file": "minuet-in-g.musicxml",
+    "title": "Minuet in G (BWV Anh. 114, simplified left hand)",
+    "zh": "G 大调小步舞曲（简化左手）",
+    "bpm": 80
+  },
+  {
+    "file": "c-major-warmup.musicxml",
+    "title": "C Major Scale & Chords",
+    "zh": "C 大调音阶与和弦",
+    "bpm": 72
+  },
+  {
+    "file": "the-entertainer.musicxml",
+    "title": "The Entertainer (simplified)",
+    "zh": "演艺人（简化版）",
+    "bpm": 100
+  }
+]

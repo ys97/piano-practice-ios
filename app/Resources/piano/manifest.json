@@ -1,0 +1,686 @@
+{
+ "name": "Upright Piano KW",
+ "source": "http://freepats.zenvoid.org/Piano/acoustic-grand-piano.html#UprightKW",
+ "release": 0.6,
+ "gain": 1.8,
+ "layers": [
+  {
+   "velocity": [
+    0.0,
+    0.6299212598425197
+   ],
+   "centre": 0.315,
+   "samples": [
+    {
+     "root": 21,
+     "file": "v1/A0.m4a",
+     "cents": 0,
+     "keys": [
+      21,
+      22
+     ],
+     "seconds": 10.0
+    },
+    {
+     "root": 24,
+     "file": "v1/C1.m4a",
+     "cents": 0,
+     "keys": [
+      23,
+      25
+     ],
+     "seconds": 10.0
+    },
+    {
+     "root": 27,
+     "file": "v1/Ds1.m4a",
+     "cents": 0,
+     "keys": [
+      26,
+      28
+     ],
+     "seconds": 10.0
+    },
+    {
+     "root": 30,
+     "file": "v1/Fs1.m4a",
+     "cents": 0,
+     "keys": [
+      29,
+      31
+     ],
+     "seconds": 10.0
+    },
+    {
+     "root": 33,
+     "file": "v1/A1.m4a",
+     "cents": 0,
+     "keys": [
+      32,
+      34
+     ],
+     "seconds": 10.0
+    },
+    {
+     "root": 36,
+     "file": "v1/C2.m4a",
+     "cents": 0,
+     "keys": [
+      35,
+      37
+     ],
+     "seconds": 10.0
+    },
+    {
+     "root": 39,
+     "file": "v1/Ds2.m4a",
+     "cents": 0,
+     "keys": [
+      38,
+      40
+     ],
+     "seconds": 10.0
+    },
+    {
+     "root": 42,
+     "file": "v1/Fs2.m4a",
+     "cents": 0,
+     "keys": [
+      41,
+      43
+     ],
+     "seconds": 10.0
+    },
+    {
+     "root": 45,
+     "file": "v1/A2.m4a",
+     "cents": 0,
+     "keys": [
+      44,
+      46
+     ],
+     "seconds": 10.0
+    },
+    {
+     "root": 48,
+     "file": "v1/C3.m4a",
+     "cents": 0,
+     "keys": [
+      47,
+      49
+     ],
+     "seconds": 8.65
+    },
+    {
+     "root": 51,
+     "file": "v1/Ds3.m4a",
+     "cents": 0,
+     "keys": [
+      50,
+      52
+     ],
+     "seconds": 10.0
+    },
+    {
+     "root": 54,
+     "file": "v1/Fs3.m4a",
+     "cents": 0,
+     "keys": [
+      53,
+      55
+     ],
+     "seconds": 9.3
+    },
+    {
+     "root": 57,
+     "file": "v1/A3.m4a",
+     "cents": 0,
+     "keys": [
+      56,
+      58
+     ],
+     "seconds": 10.0
+    },
+    {
+     "root": 60,
+     "file": "v1/C4.m4a",
+     "cents": 0,
+     "keys": [
+      59,
+      61
+     ],
+     "seconds": 8.85
+    },
+    {
+     "root": 63,
+     "file": "v1/Ds4.m4a",
+     "cents": 0,
+     "keys": [
+      62,
+      64
+     ],
+     "seconds": 7.7
+    },
+    {
+     "root": 66,
+     "file": "v1/Fs4.m4a",
+     "cents": 0,
+     "keys": [
+      65,
+      67
+     ],
+     "seconds": 10.0
+    },
+    {
+     "root": 69,
+     "file": "v1/A4.m4a",
+     "cents": 0,
+     "keys": [
+      68,
+      70
+     ],
+     "seconds": 1.9
+    },
+    {
+     "root": 72,
+     "file": "v1/C5.m4a",
+     "cents": 0,
+     "keys": [
+      71,
+      73
+     ],
+     "seconds": 4.45
+    },
+    {
+     "root": 75,
+     "file": "v1/Ds5.m4a",
+     "cents": 0,
+     "keys": [
+      74,
+      76
+     ],
+     "seconds": 2.8
+    },
+    {
+     "root": 78,
+     "file": "v1/Fs5.m4a",
+     "cents": 0,
+     "keys": [
+      77,
+      79
+     ],
+     "seconds": 1.75
+    },
+    {
+     "root": 81,
+     "file": "v1/A5.m4a",
+     "cents": 0,
+     "keys": [
+      80,
+      82
+     ],
+     "seconds": 1.4
+    },
+    {
+     "root": 84,
+     "file": "v1/C6.m4a",
+     "cents": 0,
+     "keys": [
+      83,
+      85
+     ],
+     "seconds": 2.0
+    },
+    {
+     "root": 87,
+     "file": "v1/Ds6.m4a",
+     "cents": 0,
+     "keys": [
+      86,
+      88
+     ],
+     "seconds": 1.05
+    },
+    {
+     "root": 90,
+     "file": "v1/Fs6.m4a",
+     "cents": 0,
+     "keys": [
+      89,
+      91
+     ],
+     "seconds": 1.05
+    },
+    {
+     "root": 93,
+     "file": "v1/A6.m4a",
+     "cents": 0,
+     "keys": [
+      92,
+      94
+     ],
+     "seconds": 0.8
+    },
+    {
+     "root": 96,
+     "file": "v1/C7.m4a",
+     "cents": 0,
+     "keys": [
+      95,
+      97
+     ],
+     "seconds": 0.6
+    },
+    {
+     "root": 99,
+     "file": "v1/Ds7.m4a",
+     "cents": 0,
+     "keys": [
+      98,
+      100
+     ],
+     "seconds": 0.7
+    },
+    {
+     "root": 102,
+     "file": "v1/Fs7.m4a",
+     "cents": 0,
+     "keys": [
+      101,
+      103
+     ],
+     "seconds": 0.5
+    },
+    {
+     "root": 105,
+     "file": "v1/A7.m4a",
+     "cents": 0,
+     "keys": [
+      104,
+      106
+     ],
+     "seconds": 0.5
+    },
+    {
+     "root": 108,
+     "file": "v1/C8.m4a",
+     "cents": 0,
+     "keys": [
+      107,
+      108
+     ],
+     "seconds": 0.3
+    }
+   ]
+  },
+  {
+   "velocity": [
+    0.6377952755905512,
+    1.0
+   ],
+   "centre": 0.819,
+   "samples": [
+    {
+     "root": 21,
+     "file": "v2/A0.m4a",
+     "cents": 0,
+     "keys": [
+      21,
+      22
+     ],
+     "seconds": 10.0
+    },
+    {
+     "root": 23,
+     "file": "v2/B0.m4a",
+     "cents": 0,
+     "keys": [
+      23,
+      23
+     ],
+     "seconds": 10.0
+    },
+    {
+     "root": 24,
+     "file": "v2/C1.m4a",
+     "cents": 0,
+     "keys": [
+      24,
+      25
+     ],
+     "seconds": 10.0
+    },
+    {
+     "root": 27,
+     "file": "v2/Ds1.m4a",
+     "cents": 0,
+     "keys": [
+      26,
+      28
+     ],
+     "seconds": 10.0
+    },
+    {
+     "root": 30,
+     "file": "v2/Fs1.m4a",
+     "cents": 0,
+     "keys": [
+      29,
+      31
+     ],
+     "seconds": 10.0
+    },
+    {
+     "root": 33,
+     "file": "v2/A1.m4a",
+     "cents": 0,
+     "keys": [
+      32,
+      33
+     ],
+     "seconds": 10.0
+    },
+    {
+     "root": 35,
+     "file": "v2/B1.m4a",
+     "cents": 0,
+     "keys": [
+      34,
+      35
+     ],
+     "seconds": 10.0
+    },
+    {
+     "root": 36,
+     "file": "v2/C2.m4a",
+     "cents": 0,
+     "keys": [
+      36,
+      37
+     ],
+     "seconds": 10.0
+    },
+    {
+     "root": 39,
+     "file": "v2/Ds2.m4a",
+     "cents": 0,
+     "keys": [
+      38,
+      40
+     ],
+     "seconds": 10.0
+    },
+    {
+     "root": 42,
+     "file": "v2/Fs2.m4a",
+     "cents": 0,
+     "keys": [
+      41,
+      45
+     ],
+     "seconds": 10.0
+    },
+    {
+     "root": 47,
+     "file": "v2/B2.m4a",
+     "cents": 0,
+     "keys": [
+      46,
+      47
+     ],
+     "seconds": 10.0
+    },
+    {
+     "root": 48,
+     "file": "v2/C3.m4a",
+     "cents": 0,
+     "keys": [
+      48,
+      49
+     ],
+     "seconds": 10.0
+    },
+    {
+     "root": 51,
+     "file": "v2/Ds3.m4a",
+     "cents": 0,
+     "keys": [
+      50,
+      52
+     ],
+     "seconds": 8.15
+    },
+    {
+     "root": 54,
+     "file": "v2/Fs3.m4a",
+     "cents": 0,
+     "keys": [
+      53,
+      55
+     ],
+     "seconds": 10.0
+    },
+    {
+     "root": 57,
+     "file": "v2/A3.m4a",
+     "cents": 0,
+     "keys": [
+      56,
+      57
+     ],
+     "seconds": 7.6
+    },
+    {
+     "root": 59,
+     "file": "v2/B3.m4a",
+     "cents": 0,
+     "keys": [
+      58,
+      61
+     ],
+     "seconds": 10.0
+    },
+    {
+     "root": 63,
+     "file": "v2/Ds4.m4a",
+     "cents": 0,
+     "keys": [
+      62,
+      64
+     ],
+     "seconds": 6.75
+    },
+    {
+     "root": 66,
+     "file": "v2/Fs4.m4a",
+     "cents": 0,
+     "keys": [
+      65,
+      67
+     ],
+     "seconds": 8.7
+    },
+    {
+     "root": 69,
+     "file": "v2/A4.m4a",
+     "cents": 0,
+     "keys": [
+      68,
+      69
+     ],
+     "seconds": 2.35
+    },
+    {
+     "root": 71,
+     "file": "v2/B4.m4a",
+     "cents": 0,
+     "keys": [
+      70,
+      71
+     ],
+     "seconds": 3.2
+    },
+    {
+     "root": 72,
+     "file": "v2/C5.m4a",
+     "cents": 0,
+     "keys": [
+      72,
+      73
+     ],
+     "seconds": 3.15
+    },
+    {
+     "root": 75,
+     "file": "v2/Ds5.m4a",
+     "cents": 0,
+     "keys": [
+      74,
+      76
+     ],
+     "seconds": 3.0
+    },
+    {
+     "root": 78,
+     "file": "v2/Fs5.m4a",
+     "cents": 0,
+     "keys": [
+      77,
+      79
+     ],
+     "seconds": 1.55
+    },
+    {
+     "root": 81,
+     "file": "v2/A5.m4a",
+     "cents": 0,
+     "keys": [
+      80,
+      81
+     ],
+     "seconds": 2.2
+    },
+    {
+     "root": 83,
+     "file": "v2/B5.m4a",
+     "cents": 0,
+     "keys": [
+      82,
+      83
+     ],
+     "seconds": 2.15
+    },
+    {
+     "root": 84,
+     "file": "v2/C6.m4a",
+     "cents": 0,
+     "keys": [
+      84,
+      85
+     ],
+     "seconds": 1.95
+    },
+    {
+     "root": 87,
+     "file": "v2/Ds6.m4a",
+     "cents": 0,
+     "keys": [
+      86,
+      88
+     ],
+     "seconds": 1.6
+    },
+    {
+     "root": 90,
+     "file": "v2/Fs6.m4a",
+     "cents": 0,
+     "keys": [
+      89,
+      91
+     ],
+     "seconds": 1.2
+    },
+    {
+     "root": 93,
+     "file": "v2/A6.m4a",
+     "cents": 0,
+     "keys": [
+      92,
+      93
+     ],
+     "seconds": 1.1
+    },
+    {
+     "root": 95,
+     "file": "v2/B6.m4a",
+     "cents": 0,
+     "keys": [
+      94,
+      95
+     ],
+     "seconds": 1.0
+    },
+    {
+     "root": 96,
+     "file": "v2/C7.m4a",
+     "cents": 0,
+     "keys": [
+      96,
+      97
+     ],
+     "seconds": 1.15
+    },
+    {
+     "root": 99,
+     "file": "v2/Ds7.m4a",
+     "cents": 0,
+     "keys": [
+      98,
+      100
+     ],
+     "seconds": 0.65
+    },
+    {
+     "root": 102,
+     "file": "v2/Fs7.m4a",
+     "cents": 0,
+     "keys": [
+      101,
+      103
+     ],
+     "seconds": 0.55
+    },
+    {
+     "root": 105,
+     "file": "v2/A7.m4a",
+     "cents": 0,
+     "keys": [
+      104,
+      105
+     ],
+     "seconds": 0.7
+    },
+    {
+     "root": 107,
+     "file": "v2/B7.m4a",
+     "cents": 0,
+     "keys": [
+      106,
+      107
+     ],
+     "seconds": 0.55
+    },
+    {
+     "root": 108,
+     "file": "v2/C8.m4a",
+     "cents": 0,
+     "keys": [
+      108,
+      108
+     ],
+     "seconds": 0.55
+    }
+   ]
+  }
+ ]
+}
