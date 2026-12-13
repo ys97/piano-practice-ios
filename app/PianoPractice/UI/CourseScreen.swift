@@ -1,5 +1,8 @@
 import SwiftUI
 import UniformTypeIdentifiers
+import os
+
+private let courseLog = Logger(subsystem: "com.nimrc.piano", category: "Course")
 
 /// Reads a file the user picked in the document picker.
 func readPicked(_ url: URL) throws -> Data {
@@ -53,13 +56,13 @@ struct CourseScreen: View {
 
     private func open(_ book: CourseBook, _ entries: [CourseEntry], _ i: Int) {
         if let b = book.builtin {
-            if state.openCourse(b, i) { onOpen() } else { model.error = "打不开 \(entries[i].file)" }
+            if state.openCourse(b, i) { onOpen() } else { cannotOpen(book, entries[i]) }
             return
         }
         guard entries.indices.contains(i) else { return }
         let e = entries[i]
         guard let data = state.coursePacks.readScoreData(book, e.file, openBundled: AppState.bundled), let xml = try? MusicXml.decode(data) else {
-            model.error = "打不开 \(e.file)"
+            cannotOpen(book, e)
             return
         }
         state.setPiece(Piece(key: e.storeKey, name: e.label, xml: xml, quarterBpm: e.bpm, hand: e.studentHand))
@@ -67,6 +70,12 @@ struct CourseScreen: View {
         c.lastOpened = e.id
         state.store.saveCourse(book.id, c)
         onOpen()
+    }
+
+    /// The file name is for the log; the page says it in words.
+    private func cannotOpen(_ book: CourseBook, _ e: CourseEntry) {
+        courseLog.error("cannot open \(book.id, privacy: .public)/\(e.file, privacy: .public)")
+        model.error = "这首曲子打不开，先练下一首吧。"
     }
 
     var body: some View {
@@ -90,9 +99,9 @@ struct CourseScreen: View {
         return Group {
             if entries.isEmpty {
                 VStack(spacing: 8) {
-                    Title("谱子还没导入", size: 30)
-                    Text("没有找到 \(activeBook.builtin?.indexPath ?? "\(activeBook.id)/index.json")，或者里面没有曲子。").foregroundStyle(t.secondary)
-                    SoftButton("管理课程包") { showPacks = true }
+                    Title("这本教程还没有曲子", size: 30)
+                    Text("换一本教程，或导入你自己的教程。").foregroundStyle(t.secondary)
+                    SoftButton("选择教程") { showPacks = true }
                 }
             } else {
                 GeometryReader { geo in
@@ -187,7 +196,7 @@ struct CourseScreen: View {
             }
             .visibilityPriority(.low)
             ToolbarItem(placement: .topBarTrailing) {
-                Button("课程包", systemImage: "ellipsis") { showPacks = true }
+                Button("教程", systemImage: "ellipsis") { showPacks = true }
                     .accessibilityIdentifier("course_packs")
             }
             SharedToolbar(state: state)
@@ -221,7 +230,7 @@ struct CourseScreen: View {
             }
         }
         .sheet(isPresented: $showPacks) {
-            SheetForm(title: "课程包") {
+            SheetForm(title: "教程") {
                 if let error { FeedbackLine(text: error, mark: .wrong, size: 15, lines: 2) }
                 Section("全部教程") {
                     ForEach(allBooks, id: \.id) { b in
@@ -244,8 +253,8 @@ struct CourseScreen: View {
                         }
                     }
                 }
-                Section("外部课程包") {
-                    Button { importing = true } label: { RowLabel("导入课程包", summary: "选择含 index.json 与 MusicXML 曲谱的 .zip 压缩包") }
+                Section("导入的教程") {
+                    Button { importing = true } label: { RowLabel("导入教程", summary: "选一个 .zip 压缩包，里面是这本教程的乐谱和目录。") }
                         .tint(.primary)
                 }
             }
@@ -258,7 +267,8 @@ struct CourseScreen: View {
                     model.selectPack(imported.id)
                     showPacks = false
                 } catch {
-                    model.error = "导入失败：\(error.localizedDescription)"
+                    courseLog.error("course import failed: \(error.localizedDescription, privacy: .public)")
+                    model.error = "这个压缩包里没找到能用的教程。"
                 }
             }
         }

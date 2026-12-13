@@ -25,9 +25,10 @@ struct LiveScreen: View {
         return VStack(spacing: 0) {
             HStack(spacing: 24) {
                 Title(names.isEmpty ? "--" : names, size: compact ? 36 : 56, color: live ? t.ink : t.secondary)
+                    .accessibilityLabel(names.isEmpty ? "还没弹" : names)
                     .accessibilityIdentifier("live_note_title")
                 VStack(alignment: .leading) {
-                    Text(chord ?? position ?? (shown.isEmpty ? "弹奏键盘，或点下方琴键" : ""))
+                    Text(chord ?? position ?? (shown.isEmpty ? "弹 MIDI 键盘，或点下面的屏幕琴键" : ""))
                         .font(size: compact ? 18 : 24, weight: .semibold)
                         .foregroundStyle(chord != nil ? t.accent : t.text)
                         .accessibilityIdentifier("live_detail")

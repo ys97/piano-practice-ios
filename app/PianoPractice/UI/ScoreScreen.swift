@@ -1,5 +1,8 @@
 import SwiftUI
 import UniformTypeIdentifiers
+import os
+
+private let scoreLog = Logger(subsystem: "com.nimrc.piano", category: "Score")
 
 /// How far ahead the app's own notes are handed to the player.
 private let lookaheadMs = 250.0
@@ -269,7 +272,7 @@ final class ScoreModel {
                 let next = scale.next(bpm, r, complete: true, passScore: s.ladder.passScore)
                 if next != bpm {
                     setBpm(next)
-                    msg += "  → 速度提到 ♩ \(next)" + (next == targetBpm ? "（原速）" : "")
+                    msg += "  → 速度提到 ♩=\(next)" + (next == targetBpm ? "（原速）" : "")
                 } else if bpm >= targetBpm && r.overall >= s.ladder.passScore {
                     msg += "  ✓ 已达原速"
                 }
@@ -347,7 +350,7 @@ final class ScoreModel {
         let same = record.attempts.filter { $0.hands == hands }
         let m = hardestMeasure((same.isEmpty ? record.attempts : same).map(\.result.measureErrors))
         guard let m else {
-            status = "最近几遍没有错误，换个地方练吧"
+            status = "最近几遍没有错音和漏弹，换个地方练吧"
             return
         }
         nextStatus = "练难点：最近几遍第 \(m + 1) 小节错得最多，已设成循环"
@@ -531,7 +534,7 @@ final class ScoreModel {
                     recorder?.cursor(now, step)
                 case let .missed(step, midis):
                     web.color(step, midis, missed)
-                    web.tag(step, "missed", "漏" + midis.sorted().map(label).joined())
+                    web.tag(step, "missed", "漏弹" + midis.sorted().map(label).joined())
                     scorer?.missed(step, midis.count)
                 default: break
                 }
@@ -557,7 +560,7 @@ final class ScoreModel {
         let t0 = HostClock.now() + 300_000_000
         func nanos(_ whole: Double) -> Int64 { t0 + Int64(whole * mpw * 1e6) }
         web.clearMarks()
-        status = "示范中（\(bpm) / 分钟）"
+        status = "示范中（每分钟 \(bpm) 拍）"
         var cursor = -1
         robot?.play(fromWhole: span.start, msPerWhole: mpw, startNanos: t0)
         // However the demo ends, the hands go back to its start.
@@ -694,7 +697,8 @@ final class ScoreModel {
             let imported = state.store.importScore(name: url.lastPathComponent, xml: xml)
             state.setPiece(Piece(key: imported.key, name: imported.name, xml: xml, quarterBpm: imported.quarterBpm))
         } catch {
-            self.error = "打不开这个文件：\(error.localizedDescription)"
+            scoreLog.error("import of \(url.lastPathComponent, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
+            self.error = "这个文件打不开。请选 MusicXML 乐谱（.musicxml、.xml 或 .mxl）。"
         }
     }
 }
@@ -851,7 +855,7 @@ struct ScoreScreen: View {
                 .frame(maxWidth: !compact ? 320 : width == .regular ? 170 : 110)
             }
             .disabled(m.busy)
-            .accessibilityLabel("曲目")
+            .accessibilityLabel("曲子")
             .accessibilityValue(m.piece?.name ?? "")
             .accessibilityIdentifier("score_piece")
         }
@@ -906,7 +910,7 @@ struct ScoreScreen: View {
         let imports = { let _ = state.store.version; return state.store.listImports() }()
         return SheetForm(title: "曲目") {
             if !imports.isEmpty {
-                Section("已导入曲谱") {
+                Section("导入的乐谱") {
                     ForEach(imports, id: \.key) { imp in
                         HStack {
                             Button {
@@ -914,9 +918,10 @@ struct ScoreScreen: View {
                                     showPieces = false
                                     state.setPiece(Piece(key: imp.key, name: imp.name, xml: xml, quarterBpm: imp.quarterBpm))
                                 } else {
-                                    model.error = "找不到已导入的乐谱文件"
+                                    scoreLog.error("imported score \(imp.key, privacy: .public) is gone")
+                                    model.error = "这份乐谱已经不在了，请重新导入。"
                                 }
-                            } label: { RowLabel(imp.name, summary: imp.quarterBpm.map { "♩=\($0)" } ?? "已导入 MusicXML") }
+                            } label: { RowLabel(imp.name, summary: imp.quarterBpm.map { "♩=\($0)" } ?? "导入的乐谱") }
                                 .tint(.primary)
                                 .accessibilityIdentifier("piece_\(imp.key)")
                             Spacer()
@@ -937,7 +942,7 @@ struct ScoreScreen: View {
                 Button {
                     showPieces = false
                     picking = true
-                } label: { RowLabel("打开 MusicXML 文件…", summary: ".musicxml / .xml / .mxl") }
+                } label: { RowLabel("导入乐谱…", summary: ".musicxml / .xml / .mxl") }
                     .tint(.primary)
             }
         }
@@ -952,7 +957,7 @@ struct ScoreScreen: View {
             Section("模式") {
                 VStack(alignment: .leading) {
                     RowLabel("跟弹方式", summary: m.followMode == .wait ? "等你弹对再往下走"
-                        : m.followMode == .elastic ? "按速度走，犹豫时停住等你，不判漏音" : "跟着节拍器按速度弹，打音准和节奏分")
+                        : m.followMode == .elastic ? "按速度走，犹豫时停住等你，不判漏弹" : "跟着节拍器按速度弹，打音准和节奏分")
                     Picker("跟弹方式", selection: Binding(get: { m.followMode }, set: { m.followMode = $0 })) {
                         ForEach(FollowMode.allCases, id: \.self) { Text($0.zh).tag($0) }
                     }
@@ -994,7 +999,7 @@ struct ScoreScreen: View {
             }
             Section("提示") {
                 Toggle(isOn: Binding(get: { m.keyHint }, set: { m.keyHint = $0 })) {
-                    RowLabel("琴键提示", summary: kbHidden ? "手机连接 MIDI 键盘时已隐藏屏幕琴键" : "在屏幕键盘上标出下一个音")
+                    RowLabel("琴键提示", summary: kbHidden ? "手机连接 MIDI 键盘时已隐藏屏幕琴键" : "在屏幕琴键上标出下一个音")
                 }
                 .disabled(kbHidden)
                 if m.robot != nil && m.followMode == .wait {
@@ -1051,7 +1056,7 @@ private struct SpeedControl: View {
                 .accessibilityIdentifier("speed_down")
             Button { m.setBpm(atTarget ? scale.slow : scale.target) } label: {
                 VStack(spacing: 0) {
-                    Text("♩ \(bpm)").font(size: compact ? 18 : 20, weight: .light, design: .serif).foregroundStyle(atTarget ? t.accent : t.ink)
+                    Text("♩=\(bpm)").font(size: compact ? 18 : 20, weight: .light, design: .serif).foregroundStyle(atTarget ? t.accent : t.ink)
                     if !compact {
                         Text(atTarget ? "100% · 原速" : "\(scale.percent(bpm))% · 原速 \(scale.target)")
                             .font(size: 11).foregroundStyle(atTarget ? t.accent : t.secondary)
@@ -1062,7 +1067,7 @@ private struct SpeedControl: View {
             .disabled(m.busy)
             .accessibilityLabel("速度")
             .accessibilityValue("每分钟 \(bpm) 拍，原速的 \(scale.percent(bpm))%")
-            .accessibilityHint(atTarget ? "点按回到慢速" : "点按切到原速")
+            .accessibilityHint(atTarget ? "回到慢速" : "切到原速")
             .accessibilityIdentifier("speed_readout")
             Button("+") { if let u = scale.up(bpm) { m.setBpm(u) } }
                 .disabled(m.busy || scale.up(bpm) == nil)

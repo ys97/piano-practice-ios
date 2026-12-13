@@ -16,6 +16,8 @@ final class SmokeTests: XCTestCase {
     func testEveryPageOpens() {
         let app = launchApp()
         require(app.element("live_note_title"), "实时, the first page")
+        // Nothing played yet: the big "--" is read as words.
+        XCTAssertEqual(app.element("live_note_title").label, "还没弹")
         for (tab, marker) in pages {
             let item = app.element("tab_\(tab)")
             require(item, "the rail's \(tab) item")

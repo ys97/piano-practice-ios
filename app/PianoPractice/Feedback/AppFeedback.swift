@@ -21,6 +21,7 @@
 import PhotosUI
 import SwiftUI
 import UIKit
+import os
 
 enum FeedbackConfig {
     /// The `feedbackEndpoint` and public `key` returned by `workers app-key`.
@@ -74,14 +75,17 @@ enum FeedbackClient {
 
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse else {
-            throw Failure(message: "服务器没有响应，请稍后再试。")
+            Logger(subsystem: "com.nimrc.piano", category: "Feedback").error("feedback: no HTTP response")
+            throw Failure(message: "暂时没发出去，请稍后再试一次。")
         }
         if !proof.isEmpty {
             await AirDeviceProof.handle(status: http.value(forHTTPHeaderField: "X-Attest-Status"))
         }
         guard (200 ..< 300).contains(http.statusCode) else {
             let reason = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["reason"] as? String
-            throw Failure(message: reason.map { "发送失败：\($0)" } ?? "发送失败（服务器返回 \(http.statusCode)），请稍后再试。")
+            Logger(subsystem: "com.nimrc.piano", category: "Feedback")
+                .error("feedback refused: HTTP \(http.statusCode, privacy: .public) \(reason ?? "", privacy: .public)")
+            throw Failure(message: "没能发送，请稍后再试一次。")
         }
     }
 
@@ -224,8 +228,12 @@ struct FeedbackView: View {
             do {
                 try await FeedbackClient.send(message: message, images: images)
                 sent = true
+            } catch let error as FeedbackClient.Failure {
+                failure = error.message
             } catch {
-                failure = error.localizedDescription
+                // A system error's text (URLSession's, say) is for the log; the form says it in words.
+                Logger(subsystem: "com.nimrc.piano", category: "Feedback").error("feedback not sent: \(error.localizedDescription, privacy: .public)")
+                failure = "没能发送，请检查网络后再试一次。"
             }
             sending = false
         }

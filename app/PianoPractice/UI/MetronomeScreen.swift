@@ -172,14 +172,16 @@ struct MetronomeScreen: View {
         return PaperCard(padding: compact ? 12 : 24) {
             HStack(spacing: 0) {
                 HStack(alignment: .lastTextBaseline, spacing: 0) {
+                    Text("♩=").font(size: compact ? 18 : 24).foregroundStyle(t.secondary)
+                        .accessibilityHidden(true)
                     Text("\(m.bpm)").font(size: compact ? 60 : 112, weight: .light, design: .serif).foregroundStyle(t.ink)
                         .accessibilityIdentifier("metronome_bpm")
-                    Text(" BPM · \(m.beats)/\(m.unit)").font(size: compact ? 18 : 24).foregroundStyle(t.secondary)
+                    Text(" · \(m.beats)/\(m.unit)").font(size: compact ? 18 : 24).foregroundStyle(t.secondary)
                         .accessibilityIdentifier("metronome_meter")
                 }
                 Spacer(minLength: 8)
-                PrimaryButton("Tap") { if let b = m.tap.tap(nowMillis()) { m.setBpm(b) } }
-                    .accessibilityLabel("点按测速")
+                PrimaryButton("打拍测速") { if let b = m.tap.tap(nowMillis()) { m.setBpm(b) } }
+                    .accessibilityLabel("打拍测速")
                     .accessibilityIdentifier("metronome_tap")
             }
             // Fine steps on either side of the slider: down on the left, up on the right.

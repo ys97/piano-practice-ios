@@ -177,7 +177,7 @@ iPad uses the same navigation and bars; its layouts are otherwise unchanged.
 | Feature | | Notes |
 | --- | --- | --- |
 | Interval modes 弹出第二个音 / 识别谱上音程 / 听辨音程, directions, harmonic, interval set, prefs | ✅ | |
-| Metronome 30–240, presets, ±1/±5, Tap, 2/4 3/4 4/4 6/8, 1–12 beats, unit, accent, beat lights | ✅ | The time signatures are one segmented picker; ±1/±5 sit on either side of the slider. |
+| Metronome 30–240, presets, ±1/±5, 打拍测速 (tap tempo), 2/4 3/4 4/4 6/8, 1–12 beats, unit, accent, beat lights | ✅ | The time signatures are one segmented picker; ±1/±5 sit on either side of the slider. |
 | Rhythm detection 每拍 / 半拍 / 1/4 拍, deviation strip | ✅ | |
 
 ### Settings and saved state
@@ -198,10 +198,10 @@ Only system APIs, checked against the iOS 27.2 SDK:
 | --- | --- |
 | Navigation bar on every page (piece, speed, start/stop, demo, options, MIDI status, settings) | `NavigationStack` toolbar items, which the system draws as glass; `ToolbarSpacer` groups them |
 | Page rail | `.glassEffect(.regular, in: .rect(cornerRadius:))` on the panel |
-| Primary actions (继续练习, 开始/停止, 从头开始, 下一题, Tap) | `.buttonStyle(.glassProminent)` |
-| Secondary actions (presets, chips, 回放, .mid, robot-hands buttons) | `.buttonStyle(.glass)` |
+| Primary actions (继续练习, 开始/停止, 从头开始, 下一题, 打拍测速) | `.buttonStyle(.glassProminent)` |
+| Secondary actions (presets, chips, 回放, 导出 MIDI, robot-hands buttons) | `.buttonStyle(.glass)` |
 | Connection toasts | `.glassEffect(.regular, in: .capsule)` |
-| Settings, devices, options, 曲目, 课程包, 目录, 已学到, 练习记录 | native `.sheet` with a `Form` |
+| Settings, devices, options, 曲目, 教程, 目录, 已学到, 练习记录 | native `.sheet` with a `Form` |
 | Segmented choices, sliders, steppers, toggles | `Picker(.segmented)`, `Slider`, `Stepper`, `Toggle` |
 
 The score itself stays sharp: no glass is drawn over it.
@@ -228,14 +228,14 @@ on-screen keys:
 
 | Test | Flow |
 | --- | --- |
-| `SmokeTests` | Every page opens from the rail and its bar holds all its items; VoiceOver can name every control (the system's accessibility audit); the MIDI devices and 设置 sheets open. |
+| `SmokeTests` | Every page opens from the rail and its bar holds all its items; 实时 reads its empty "--" as 还没弹; VoiceOver can name every control (the system's accessibility audit); the MIDI devices and 设置 sheets open. |
 | `FlowTests.testSightReading…` | 识谱: turn on 显示音名, play the hinted key, see the answer counted; change the clef; open the options. |
 | `FlowTests.testFollowABuiltInPiece` | 跟弹: pick 欢乐颂 from 曲目, start from the top, play the hinted keys until the cursor is in measure 2. |
 | `FlowTests.testScoreLoadsAfterLeavingWhileItLoads` | 跟弹: leave for 教程 while the score is still loading, come back after 5 s, find it loaded (第 1 小节) and its music drawn on the page. |
 | `FlowTests.testScoreIsDrawnWhenThePageComesBack` | 跟弹: leave a loaded score for 教程 and come back to its music drawn, not a blank page under the cursor. |
 | `FlowTests.testCourseOpensALesson` | 教程: switch the book to 小汤1 and back with a tap on each segment, the lesson list, the 目录 sheet, a lesson opening in 跟弹. |
 | `FlowTests.testIntervalRound` | 音程: read the question, play its answer, see it counted, ask for the next one. |
-| `FlowTests.testMetronome` | 节拍器: tempo by step and by preset, time signature, start and stop. |
+| `FlowTests.testMetronome` | 节拍器: the 打拍测速 button, tempo by step and by preset, time signature, start and stop. |
 | `FlowTests.testSettingsSurviveARelaunch` | 设置: switch to do-re-mi names, relaunch, find the setting and the keys' names kept. |
 | `FeedbackTests` | 设置 → 意见反馈: the form opens with its message field, 发送 off while it is empty, and 取消 closes it. Nothing is sent. |
 

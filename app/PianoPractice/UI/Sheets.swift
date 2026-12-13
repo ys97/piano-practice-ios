@@ -10,7 +10,7 @@ struct DevicesSheet: View {
         let midi = state.midi.state
         SheetForm(title: "MIDI 设备") {
             if !midi.supported {
-                Text("这台设备没有 MIDI 支持，只能用屏幕键盘。").foregroundStyle(.secondary)
+                Text("这台设备没有 MIDI 支持，只能用屏幕琴键。").foregroundStyle(.secondary)
             }
             if let e = midi.error { FeedbackLine(text: e, mark: .wrong, size: 15, lines: 3) }
             Section {
@@ -77,11 +77,11 @@ struct SettingsSheet: View {
                 Toggle(isOn: binding(\.preferFlat)) { RowLabel("黑键用降号拼写", summary: "D♭ 而不是 C♯") }
                     .accessibilityIdentifier("settings_prefer_flat")
                 Toggle(isOn: binding(\.showLandmarks)) { RowLabel("锚点辅助线", summary: "C3 · F3 · C4 · G4 · C5") }
-                Toggle(isOn: binding(\.showHands)) { RowLabel("示范时显示机器手", summary: "跟弹示范时谱面上俯视的双手动画，标出指法") }
-                Toggle(isOn: binding(\.monitorInput)) { RowLabel("App 跟随 MIDI 输入发声", summary: "键盘没有喇叭时打开") }
+                Toggle(isOn: binding(\.showHands)) { RowLabel("示范时显示机器手", summary: "跟弹示范时乐谱上俯视的双手动画，标出指法") }
+                Toggle(isOn: binding(\.monitorInput)) { RowLabel("App 跟随 MIDI 输入发声", summary: "MIDI 键盘没有喇叭时打开") }
             }
             Section("跟弹与判定") {
-                StepperRow(title: "起始速度 ♩/分", value: binding(\.ladder.startBpm), range: 30...200, step: 5)
+                StepperRow(title: "起始速度（每分钟拍数）", value: binding(\.ladder.startBpm), range: 30...200, step: 5)
                 StepperRow(title: "提速需要的分数", value: binding(\.ladder.passScore), range: 50...100, step: 5)
                 VStack(alignment: .leading) {
                     RowLabel("判定松紧度", summary: "误差容限 ±\(Int(s.timingTolerance.toleranceMs)) ms · 满分 ±\(Int(s.timingTolerance.fullCreditMs)) ms")

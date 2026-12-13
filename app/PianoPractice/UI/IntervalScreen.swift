@@ -111,7 +111,7 @@ struct IntervalScreen: View {
         let q = m.quiz.question!
         let prompt = switch m.mode {
         case .playSecond: "从 \(q.root.label(s.naming)) \(q.direction.zh)弹一个 \(q.interval.zh)"
-        case .nameShown: "谱上是什么音程？选出名称，或在键盘上弹出这两个音"
+        case .nameShown: "谱上是什么音程？选出名称，或弹出这两个音"
         case .ear: "听两个音，判断音程"
         }
         var chords: [StaffChord] = []

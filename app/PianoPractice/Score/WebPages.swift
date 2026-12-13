@@ -69,6 +69,7 @@ final class ScoreWeb {
     private(set) var zoom = 1.0
     private var ready = false
     private var queue: [String] = []
+    private let log = Logger(subsystem: "com.nimrc.piano", category: "ScoreWeb")
     let view: WKWebView
 
     // The page calls Android.pendingXml() and Android.zoom() synchronously, so the shim holds both.
@@ -130,8 +131,14 @@ final class ScoreWeb {
             for c in queue { view.evaluateJavaScript(c) }
             queue.removeAll()
         case "loaded":
-            do { onLoaded(try ScoreJSON.parse(m["v"] as? String ?? "")) } catch { onError("解析失败") }
-        case "error": onError(m["v"] as? String ?? "")
+            do { onLoaded(try ScoreJSON.parse(m["v"] as? String ?? "")) } catch {
+                log.error("score page's steps not read: \(error.localizedDescription, privacy: .public)")
+                onError("这份乐谱读不出来。")
+            }
+        case "error":
+            // OSMD's own message is for the log; the page says it in words.
+            log.error("score page failed: \(m["v"] as? String ?? "", privacy: .public)")
+            onError("这份乐谱读不出来。")
         case "tap": onMeasureTap((m["v"] as? NSNumber)?.intValue ?? 0)
         case "long": onMeasureLongPress((m["v"] as? NSNumber)?.intValue ?? 0)
         default: break

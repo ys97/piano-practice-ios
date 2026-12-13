@@ -49,7 +49,7 @@ struct LoadedScore: Sendable {
 enum ScoreJSON {
     static func parse(_ json: String) throws -> LoadedScore {
         guard let o = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any], let arr = o["steps"] as? [[String: Any]] else {
-            throw MusicXmlError(message: "解析失败")
+            throw MusicXmlError(message: "这份乐谱读不出来。")
         }
         let steps = arr.enumerated().map { i, s in
             ScoreStep(
@@ -77,7 +77,7 @@ enum ScoreJSON {
         } else {
             signatures = [TimeSignature(beats: (o["beats"] as? NSNumber)?.intValue ?? 4, beatType: (o["beatType"] as? NSNumber)?.intValue ?? 4)]
         }
-        guard let end = (o["end"] as? NSNumber)?.doubleValue else { throw MusicXmlError(message: "解析失败") }
+        guard let end = (o["end"] as? NSNumber)?.doubleValue else { throw MusicXmlError(message: "这份乐谱读不出来。") }
         let score = Score(steps: steps, endTime: end, signatures: signatures)
         return LoadedScore(
             title: o["title"] as? String ?? "", score: score,

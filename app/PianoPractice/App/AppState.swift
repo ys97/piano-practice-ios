@@ -151,7 +151,7 @@ final class AppState {
         if key.hasPrefix("import:") {
             guard let xml = store.loadImportedXml(key) else { return nil }
             let meta = store.listImports().first { $0.key == key }
-            return Piece(key: key, name: meta?.name ?? "已导入曲谱", xml: xml, quarterBpm: meta?.quarterBpm)
+            return Piece(key: key, name: meta?.name ?? "导入的乐谱", xml: xml, quarterBpm: meta?.quarterBpm)
         }
         if key.hasPrefix("builtin:") {
             let file = String(key.dropFirst("builtin:".count))

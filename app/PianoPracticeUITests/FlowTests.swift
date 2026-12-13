@@ -221,6 +221,8 @@ final class FlowTests: XCTestCase {
         require(bpm, "节拍器")
         XCTAssertEqual(bpm.label, "80")
 
+        XCTAssertEqual(app.element("metronome_tap").label, "打拍测速")
+
         // Tempo: a fine step, then a preset.
         app.element("metronome_step_1").tap()
         XCTAssertEqual(bpm.label, "81")

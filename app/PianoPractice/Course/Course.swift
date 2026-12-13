@@ -213,7 +213,7 @@ struct Progress: Equatable, Sendable {
     var missing: Missing?
     var manual = false
 
-    private func tempoLabel(_ bpm: Int) -> String { bpm >= target ? "原速" : "♩\(bpm)" }
+    private func tempoLabel(_ bpm: Int) -> String { bpm >= target ? "原速" : "♩=\(bpm)" }
 
     /// The card's result line: the passing attempt, else the best counting one; nil when nothing counts yet.
     var resultLine: String? {
@@ -236,9 +236,9 @@ struct Progress: Equatable, Sendable {
         case .tempoRun: "还差：按速度模式完整弹一遍"
         case .bothHands: "还差：双手"
         case let .tempo(fastest, needed):
-            needed == target ? "还差：原速（最快 ♩\(fastest) / \(target)）" : "还差：速度 ♩\(needed)（最快 ♩\(fastest)）"
+            needed == target ? "还差：原速（最快 ♩=\(fastest) / \(target)）" : "还差：速度 ♩=\(needed)（最快 ♩=\(fastest)）"
         case let .score(needed, best, tempo):
-            "还差：\(needed) 分（\(tempo == target ? "原速" : "♩\(tempo) 以上")最高 \(best)）"
+            "还差：\(needed) 分（\(tempo == target ? "原速" : "♩=\(tempo) 以上")最高 \(best)）"
         }
     }
 }

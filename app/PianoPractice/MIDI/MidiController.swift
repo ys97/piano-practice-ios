@@ -2,6 +2,9 @@ import CoreMIDI
 import Foundation
 import Observation
 import Synchronization
+import os
+
+private let midiLog = Logger(subsystem: "com.nimrc.piano", category: "MIDI")
 
 /// The app's one clock, in nanoseconds of host time: the clock CoreMIDI stamps events with
 /// and the audio render callback reports, so key presses compare directly with beats.
@@ -211,13 +214,15 @@ final class MidiController {
         state.error = nil
         guard !srcs.isEmpty else {
             state.status = .noDevice
-            state.error = "\(summary.name) 没有可读的 MIDI 输出"
+            midiLog.warning("\(summary.name, privacy: .public) has no MIDI sources")
+            state.error = "\(summary.name) 没有送出琴键信号，换一台试试。"
             return
         }
         for s in srcs where MIDIPortConnectSource(inPort, s, nil) == noErr { sources.append(s) }
         if sources.isEmpty {
             state.status = .noDevice
-            state.error = "无法打开 \(summary.name)"
+            midiLog.warning("could not connect to any source of \(summary.name, privacy: .public)")
+            state.error = "连不上 \(summary.name)，拔掉再插上试试。"
             return
         }
         destination = dests.first
@@ -277,7 +282,7 @@ final class MidiController {
     private func summarize(_ obj: MIDIObjectRef, _ id: MIDIUniqueID) -> DeviceSummary {
         let name = stringProp(obj, kMIDIPropertyDisplayName) ?? stringProp(obj, kMIDIPropertyName)
             ?? [stringProp(obj, kMIDIPropertyManufacturer), stringProp(obj, kMIDIPropertyModel)].compactMap { $0 }.joined(separator: " ")
-        let full = name.isEmpty ? "MIDI 设备" : name
+        let full = name.isEmpty ? "MIDI 键盘" : name
         let model = stringProp(obj, kMIDIPropertyModel).flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
         let driver = stringProp(obj, kMIDIPropertyDriverOwner) ?? ""
         let transport: Transport = driver.contains("USB") ? .usb : driver.contains("Bluetooth") ? .bluetooth : .virtual

@@ -1,13 +1,14 @@
 import SwiftUI
 import UniformTypeIdentifiers
 import WebKit
+import os
 
 /// One line of a pass result: the two scores and how far off the beat.
 func resultLine(_ r: PassResult) -> String {
     var s = "音准 \(r.pitch)"
     if let v = r.rhythm { s += " · 节奏 \(v)" }
     if let v = r.holdAccuracy { s += " · 保持 \(v)%" }
-    s += " · 总分 \(r.overall)（漏 \(r.misses) 错 \(r.wrongs)"
+    s += " · 总分 \(r.overall)（漏弹 \(r.misses) 错音 \(r.wrongs)"
     if let v = r.meanAbsDeviationMs { s += "，平均偏差 \(v) ms" }
     return s + "）"
 }
@@ -107,7 +108,7 @@ struct HistorySheet: View {
                         Spacer()
                         if let rec = a.recording {
                             Button("回放") { onReplay(a) }.buttonStyle(.glass)
-                            Button(".mid") {
+                            Button("导出 MIDI") {
                                 exportName = "\(pieceName)-\(a.at).mid"
                                 exporting = MidiFile(data: SmfWriter.write(rec))
                             }
@@ -120,9 +121,12 @@ struct HistorySheet: View {
         }
         .fileExporter(isPresented: Binding(get: { exporting != nil }, set: { if !$0 { exporting = nil } }), document: exporting,
                       contentType: .midi, defaultFilename: exportName) { r in
-            exportStatus = switch r {
-            case .success: "已导出 .mid"
-            case let .failure(e): "导出失败：\(e.localizedDescription)"
+            switch r {
+            case .success: exportStatus = "已导出 MIDI 文件"
+            case let .failure(e):
+                // The system's message is for the log; the sheet says it in words.
+                Logger(subsystem: "com.nimrc.piano", category: "Score").error("MIDI export failed: \(e.localizedDescription, privacy: .public)")
+                exportStatus = "没能导出，请再试一次。"
             }
         }
     }

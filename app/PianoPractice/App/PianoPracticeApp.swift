@@ -166,8 +166,8 @@ struct RootView: View {
         .animation(.snappy, value: chrome.toast)
         .onChange(of: state.midi.state.status) { _, s in
             switch s {
-            case .lost: chrome.show("\(state.midi.state.lost ?? "MIDI 设备") 已断开，插回后会自动重连")
-            case .connected: chrome.show("已连接 \(state.midi.state.connected?.name ?? "MIDI")")
+            case .lost: chrome.show("\(state.midi.state.lost ?? "MIDI 键盘") 已断开，插回后会自动重连")
+            case .connected: chrome.show("已连接 \(state.midi.state.connected?.name ?? "MIDI 键盘")")
             default: break
             }
         }
@@ -255,7 +255,7 @@ struct SharedToolbar: ToolbarContent {
                     Text(compact ? "MIDI" : text).font(.subheadline).lineLimit(1).frame(maxWidth: 140)
                 }
             }
-            .accessibilityLabel("MIDI 设备")
+            .accessibilityLabel("MIDI 键盘")
             .accessibilityValue(text)
             .accessibilityIdentifier("midi_status")
             Button("设置", systemImage: "gearshape") { chrome.showSettings = true }
@@ -265,12 +265,12 @@ struct SharedToolbar: ToolbarContent {
 
     private var status: (String, Color, String) {
         let midi = state.midi.state
-        if !midi.supported { return ("○", t.tertiary, "屏幕键盘") }
+        if !midi.supported { return ("○", t.tertiary, "屏幕琴键") }
         switch midi.status {
         case .connected: return ("●", t.correct, midi.connected?.short ?? "MIDI")
         case .connecting: return ("◌", t.missed, "正在连接…")
         case .lost: return ("✗", t.wrong, "已断开")
-        case .noDevice: return ("○", t.secondary, "未连接 MIDI")
+        case .noDevice: return ("○", t.secondary, "未连接 MIDI 键盘")
         }
     }
 }

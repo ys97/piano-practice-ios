@@ -122,14 +122,14 @@ struct CourseTests {
 
     @Test func belowTempoAsksForTempo() {
         let p = progress(attempt(84, 93), attempt(72, 96, tempo: false), tempoPercent: 100)
-        #expect(p.resultLine == "按速度最高 93 分 · ♩84")
-        #expect(p.missingLine == "还差：原速（最快 ♩84 / 88）")
-        #expect(progress(attempt(80, 93), criteria: PassCriteria(percent: 95)).missingLine == "还差：速度 ♩84（最快 ♩80）")
+        #expect(p.resultLine == "按速度最高 93 分 · ♩=84")
+        #expect(p.missingLine == "还差：原速（最快 ♩=84 / 88）")
+        #expect(progress(attempt(80, 93), criteria: PassCriteria(percent: 95)).missingLine == "还差：速度 ♩=84（最快 ♩=80）")
     }
 
     @Test func atTempoAsksForScore() {
         let p = progress(attempt(88, 85), attempt(84, 93))
-        #expect(p.resultLine == "按速度最高 93 分 · ♩84")
+        #expect(p.resultLine == "按速度最高 93 分 · ♩=84")
         #expect(p.missingLine == "还差：90 分（原速最高 85）")
         #expect(progress(attempt(88, 85)).resultLine == "按速度最高 85 分 · 原速")
     }
