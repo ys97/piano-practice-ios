@@ -49,6 +49,7 @@ private struct BluetoothMidiView: UIViewControllerRepresentable {
 
 struct SettingsSheet: View {
     let state: AppState
+    @State private var showFeedback = false
     @Environment(\.tokens) private var t
 
     private func binding<V>(_ path: WritableKeyPath<Settings, V>) -> Binding<V> {
@@ -108,7 +109,11 @@ struct SettingsSheet: View {
             }
             Section("关于") {
                 LabeledContent("版本", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
+                Button { showFeedback = true } label: { RowLabel("意见反馈", summary: "遇到问题或有建议，告诉我们，可以附上截图") }
+                    .tint(.primary)
+                    .accessibilityIdentifier("settings_feedback")
             }
         }
+        .sheet(isPresented: $showFeedback) { FeedbackView() }
     }
 }

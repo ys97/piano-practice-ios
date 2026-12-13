@@ -8,6 +8,8 @@ struct PianoPracticeApp: App {
     init() {
         // UI tests assert on what is on screen, not on how it got there.
         if TestMode.isOn { UIView.setAnimationsEnabled(false) }
+        // Sends crashes earlier launches left; not in tests.
+        CrashReporting.start()
     }
 
     var body: some Scene {

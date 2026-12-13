@@ -14,7 +14,7 @@ settings:
   base:
     SWIFT_VERSION: "6.0"
     MARKETING_VERSION: "0.5.0"
-    CURRENT_PROJECT_VERSION: "5"
+    CURRENT_PROJECT_VERSION: "6"
 targets:
   PianoPractice:
     type: application
@@ -40,6 +40,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.nimrc.piano
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # App Attest, so AirFeedback can mark reports from the genuine app as verified.
+        CODE_SIGN_ENTITLEMENTS: PianoPractice/PianoPractice.entitlements
         TARGETED_DEVICE_FAMILY: "1,2"
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: 钢琴练习
@@ -47,9 +49,12 @@ targets:
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UIStatusBarHidden: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
-        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+        # iPad must allow every orientation (App Store, ITMS-90474); iPadOS 26+ resizes the app anyway.
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
         INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription: 用于连接蓝牙 MIDI 键盘。
         INFOPLIST_KEY_UISupportsDocumentBrowser: NO
+        # Only HTTPS and SHA-256 hashing: exempt from export documentation.
+        INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
         INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace: NO
   PianoPracticeTests:
     type: bundle.unit-test

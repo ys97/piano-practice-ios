@@ -70,9 +70,15 @@ own, and reconnects when the keyboard is plugged back in. For a Bluetooth MIDI k
 | `app/PianoPractice/Course` | course index, progress, pass criteria, course-pack zips |
 | `app/PianoPractice/Score` | MusicXML / .mxl decoding, the OSMD score page and robot-hands page bridges |
 | `app/PianoPractice/UI`, `App` | SwiftUI screens and sheets, app state and settings |
+| `app/PianoPractice/Feedback` | AirFeedback: the 意见反馈 form (设置 → 关于) and crash reports, with App Attest proof; `AirCrashReports.swift` and `AirDeviceProof.swift` are unchanged copies of AirBuild's |
+| `app/PianoPractice/PrivacyInfo.xcprivacy`, `PianoPractice.entitlements` | privacy manifest; the App Attest entitlement |
 | `app/Resources` | bundled scores, piano samples, and the OSMD and robot-hands web pages (unchanged from Android) |
 | `app/PianoPracticeTests` | Swift Testing ports of the Android unit tests, plus MIDI input and web-page tests |
 | `app/PianoPracticeUITests` | XCUITest flows through every page, played on the on-screen keys |
+
+Feedback sends what the person writes and up to four screenshots, with the app version and build, device model,
+OS version and locale; a crash report (sent on a later launch) holds the crash's stacks, the same device details
+and a random per-install id. Neither carries an account or contact details. Tests never send either.
 
 ## iPhone layout
 
@@ -101,7 +107,7 @@ iPad uses the same navigation and bars; its layouts are otherwise unchanged.
 
 ## Parity checklist
 
-✅ ported · ⚠️ ported with a difference · ❌ not ported
+✅ ported · ⚠️ ported with a difference · ❌ not ported · ➕ iOS only
 
 ### Shell
 
@@ -111,7 +117,7 @@ iPad uses the same navigation and bars; its layouts are otherwise unchanged.
 | Top bar with page controls, MIDI status, settings | ⚠️ | A native navigation bar, arranged for iPhone; see [iPhone layout](#iphone-layout). |
 | MIDI status ●◌✗○, devices sheet | ✅ | The glyph with "MIDI" next to it on a phone, the device's name on iPad. |
 | Toasts "已连接 X" / "X 已断开，插回后会自动重连" | ✅ | A glass capsule (`glassEffect`). |
-| Landscape only, screen kept on, system bars hidden | ⚠️ | iPhone is landscape only. iPadOS 26+ ignores orientation locks for resizable apps, so iPad also runs in portrait, and the layouts adapt. |
+| Landscape only, screen kept on, system bars hidden | ⚠️ | iPhone is landscape only. iPad declares every orientation, as the App Store requires, and iPadOS 26+ resizes the app anyway; the layouts adapt. |
 | On-screen keyboard hidden on a phone with MIDI connected | ✅ | |
 | Dark (default) and light colour tokens from DESIGN.md | ✅ | Used for content: staff, keys, feedback, cards, score paper. Text on the accent is dark in the dark theme, for contrast. |
 
@@ -181,6 +187,7 @@ iPad uses the same navigation and bars; its layouts are otherwise unchanged.
 | 外观, 音名, 谱面大小, 降号拼写, 锚点辅助线, 机器手, MIDI 发声, 起始速度, 提速分数, 判定松紧度, 长音时值检测, 过关标准, 练琴统计 | ✅ | `UserDefaults`, with Android's preference keys. |
 | Practice records, course state, imports, last piece | ✅ | JSON files under Application Support, in the Android format. |
 | 关于: version | ✅ | |
+| 关于: 意见反馈 | ➕ | Not in the Android app. AirFeedback's form, with up to four screenshots; crashes are reported too. |
 | 关于: 检查更新 and APK download | ❌ | Downloads Android APKs from GitHub releases; iOS apps update through the App Store or TestFlight. |
 
 ## Liquid Glass
@@ -210,6 +217,7 @@ CourseScores, Entertainer, HandsWeb, MusicXml, ScoreWebParse, Course, PianoSampl
 - **Web pages:** OSMD and the robot-hands page in a real `WKWebView`, held in the app's window as the app holds them.
   WebKit suspends the helper processes of a page whose web view is in no window, IndexedDB included.
   跟弹 keeps a score that finishes loading after the page has gone, and shows it when the page comes back.
+- **Feedback:** AirFeedback's endpoints are HTTPS and its keys are set; crash reporting stays off while the tests run.
 
 UpdateManifestTest is not ported because the update checker is not.
 
@@ -229,6 +237,7 @@ on-screen keys:
 | `FlowTests.testIntervalRound` | 音程: read the question, play its answer, see it counted, ask for the next one. |
 | `FlowTests.testMetronome` | 节拍器: tempo by step and by preset, time signature, start and stop. |
 | `FlowTests.testSettingsSurviveARelaunch` | 设置: switch to do-re-mi names, relaunch, find the setting and the keys' names kept. |
+| `FeedbackTests` | 设置 → 意见反馈: the form opens with its message field, 发送 off while it is empty, and 取消 closes it. Nothing is sent. |
 
 "Drawn" is checked on the pixels: the `score_web` element must be loaded (its value 共 N 小节) and more than 1 % of its
 screenshot must be far lighter or darker than the paper, which the cursor alone is not.
