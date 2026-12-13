@@ -133,20 +133,32 @@ struct WebViewHost: UIViewRepresentable {
     let view: WKWebView
     var hidden = false
 
-    func makeUIView(context: Context) -> UIView {
-        let host = UIView()
+    func makeUIView(context: Context) -> WebHostView {
+        let host = WebHostView()
         host.clipsToBounds = true
         return host
     }
 
-    func updateUIView(_ host: UIView, context: Context) {
+    func updateUIView(_ host: WebHostView, context: Context) {
         if view.superview !== host {
             view.removeFromSuperview()
-            view.frame = host.bounds
-            view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            // A new host is not laid out yet. The web view keeps its size until the host has one: a page laid out
+            // at zero width even for a moment, as when it is shown again, draws the score zero wide.
+            view.frame.origin = .zero
+            view.autoresizingMask = []
             host.addSubview(view)
+            host.setNeedsLayout()
         }
         view.isHidden = hidden
+    }
+}
+
+/// Sizes its web view to its own bounds once it has any.
+final class WebHostView: UIView {
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard !bounds.isEmpty else { return }
+        for v in subviews where v.frame != bounds { v.frame = bounds }
     }
 }
 

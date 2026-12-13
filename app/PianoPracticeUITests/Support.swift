@@ -88,3 +88,51 @@ func waitForScore(_ app: XCUIApplication, file: StaticString = #filePath, line: 
     let feedback = app.element("feedback_line")
     waitUntil("the score has loaded", timeout: 120, file: file, line: line) { feedback.exists && feedback.label == "弹出光标处的音" }
 }
+
+/// Fails unless 跟弹 shows its score: loaded, the cursor in its first measure, and the music drawn on the page,
+/// not only the cursor.
+@MainActor
+func assertScoreIsDrawn(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+    waitForScore(app, file: file, line: line)
+    let progress = app.element("score_progress")
+    require(progress, "the progress readout", timeout: 10, file: file, line: line)
+    XCTAssertTrue(progress.text.hasPrefix("第 1 小节"), progress.text, file: file, line: line)
+    let score = app.element("score_web")
+    require(score, "the score", timeout: 10, file: file, line: line)
+    XCTAssertTrue(score.text.hasPrefix("共 "), "the score reads \(score.text)", file: file, line: line)
+    // The page draws the music in the ink colour on paper; the cursor alone is much closer to the paper.
+    var share = 0.0
+    let deadline = Date().addingTimeInterval(15)
+    repeat {
+        share = inkShare(score.screenshot().image)
+        if share > 0.01 { break }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+    } while Date() < deadline
+    XCTAssertGreaterThan(share, 0.01, "no music is drawn on the score (\(share) of it is ink)", file: file, line: line)
+}
+
+/// The share of an image's pixels far lighter or darker than its commonest shade, which on a score is the paper.
+func inkShare(_ image: UIImage) -> Double {
+    guard let cg = image.cgImage, cg.width > 0, cg.height > 0 else { return 0 }
+    let w = cg.width, h = cg.height
+    var rgba = [UInt8](repeating: 0, count: w * h * 4)
+    let drawn = rgba.withUnsafeMutableBytes { buf -> Bool in
+        guard let ctx = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return true
+    }
+    guard drawn else { return 0 }
+    var histogram = [Int](repeating: 0, count: 256)
+    var luma = [UInt8](repeating: 0, count: w * h)
+    rgba.withUnsafeBufferPointer { p in
+        for i in 0..<(w * h) {
+            let y = (Int(p[4 * i]) * 299 + Int(p[4 * i + 1]) * 587 + Int(p[4 * i + 2]) * 114) / 1000
+            luma[i] = UInt8(y)
+            histogram[y] += 1
+        }
+    }
+    let paper = histogram.indices.max { histogram[$0] < histogram[$1] }!
+    let ink = luma.reduce(0) { abs(Int($1) - paper) > 90 ? $0 + 1 : $0 }
+    return Double(ink) / Double(w * h)
+}

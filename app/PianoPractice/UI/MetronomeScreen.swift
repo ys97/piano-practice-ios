@@ -127,6 +127,10 @@ struct MetronomeScreen: View {
                 }
                 .accessibilityIdentifier("metronome_signature")
             }
+            // The segments draw their own glass. Inside the bar's shared glass as well they sat glass in glass and
+            // overflowed it, and with animations off (as in UI tests) a tap at a segment's centre, its accessibility
+            // activation point, did not choose it.
+            .sharedBackgroundVisibility(.hidden)
             ToolbarItem(placement: .topBarTrailing) {
                 Button { m.toggle() } label: { MainActionLabel(m.running ? "停止" : "开始") }
                     .buttonStyle(.glassProminent)

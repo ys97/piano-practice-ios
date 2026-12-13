@@ -159,6 +159,8 @@ struct CourseScreen: View {
                         .accessibilityIdentifier("course_book")
                 }
             }
+            // The segments draw their own glass; the bar's shared glass is for the button (see MetronomeScreen).
+            .sharedBackgroundVisibility(activeBook.builtin != nil ? .hidden : .automatic)
             // A smaller phone's bar has no room for it; the card below counts the same.
             if width == .regular {
                 ToolbarItem(placement: .topBarLeading) {

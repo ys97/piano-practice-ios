@@ -83,4 +83,28 @@ struct WebPageTests {
         let loads = try await web.view.evaluateJavaScript("window.__loads") as? Int
         #expect(loads == 1)
     }
+
+    /// The student leaves 跟弹 while its score is still loading. The load finishes while the page is away; when
+    /// the page comes back it shows that score at once, without loading it again.
+    @Test func scorePageKeepsAScoreThatLoadsWhileItIsAway() async throws {
+        let state = makeState()
+        state.updateSettings { $0.showHands = false }
+        let web = state.scoreWeb
+        try await show(web.view, CGSize(width: 700, height: 300))
+        defer { web.view.removeFromSuperview() }
+
+        let model = ScoreModel(state: state)
+        model.attach(.dark)
+        model.pieceChanged()
+        #expect(model.loaded == nil)
+        model.detach()
+        #expect(await until(30) { state.lastLoadedScore != nil })
+        #expect(model.loaded == nil, "kept, not shown, while the page is away")
+
+        model.attach(.dark)
+        defer { model.detach() }
+        model.pieceChanged()
+        #expect(model.loaded?.score.measureCount == 12)
+        #expect(model.follower?.position == 0)
+    }
 }

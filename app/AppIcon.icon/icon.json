@@ -1,0 +1,62 @@
+{
+  "groups": [
+    {
+      "layers": [
+        {
+          "image-name": "black.svg",
+          "name": "Black keys C# D#",
+          "glass": true
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0
+      },
+      "specular": true
+    },
+    {
+      "layers": [
+        {
+          "image-name": "white.svg",
+          "name": "White keys C D E F",
+          "glass": true
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0
+      },
+      "specular": true
+    }
+  ],
+  "supported-platforms": {
+    "circles": [
+      "watchOS"
+    ],
+    "squares": "shared"
+  },
+  "fill": {
+    "linear-gradient": [
+      "srgb:0.24314,0.58431,0.74510,1.00000",
+      "srgb:0.10980,0.34510,0.45490,1.00000"
+    ],
+    "orientation": {
+      "start": {
+        "x": 0.5,
+        "y": 0
+      },
+      "stop": {
+        "x": 0.5,
+        "y": 1
+      }
+    }
+  }
+}

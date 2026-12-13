@@ -93,12 +93,55 @@ final class FlowTests: XCTestCase {
         waitUntil("the sheet closes") { !app.navigationBars["练习选项"].exists }
     }
 
+    /// 跟弹 is left while its score is still loading, and comes back to the score drawn.
+    @MainActor
+    func testScoreLoadsAfterLeavingWhileItLoads() {
+        let app = launchApp()
+        require(app.element("live_note_title"), "实时, the first page")
+        app.element("tab_score").tap()
+        let feedback = app.element("feedback_line")
+        require(feedback, "跟弹")
+        let loading = feedback.label == "正在加载乐谱…"
+        app.element("tab_course").tap()
+        require(app.element("course_continue"), "教程")
+        XCTContext.runActivity(named: loading ? "Left 跟弹 while its score was loading" : "Left 跟弹 after its score had loaded") { _ in }
+        // Time for the load to finish while the page is away.
+        RunLoop.current.run(until: Date().addingTimeInterval(5))
+
+        app.element("tab_score").tap()
+        assertScoreIsDrawn(app)
+        app.keepScreenshot("score-back-after-leaving-while-loading", in: self)
+    }
+
+    /// 跟弹 left after its score has loaded comes back to the score drawn, not to a blank page under the cursor.
+    @MainActor
+    func testScoreIsDrawnWhenThePageComesBack() {
+        let app = launchApp(tab: "score")
+        assertScoreIsDrawn(app)
+        app.element("tab_course").tap()
+        require(app.element("course_continue"), "教程")
+        app.element("tab_score").tap()
+        assertScoreIsDrawn(app)
+        app.keepScreenshot("score-back", in: self)
+    }
+
     // MARK: - 教程
 
     @MainActor
     func testCourseOpensALesson() {
         let app = launchApp(tab: "course")
         require(app.element("course_continue"), "教程")
+
+        // The book: a tap on a segment, at its centre, chooses it.
+        let book = app.segmentedControls["course_book"]
+        require(book, "the book picker")
+        XCTAssertTrue(book.buttons["拜厄"].isSelected)
+        book.buttons["小汤1"].tap()
+        waitUntil("小汤1 is chosen") { book.buttons["小汤1"].isSelected }
+        app.keepScreenshot("course-book-thompson", in: self)
+        book.buttons["拜厄"].tap()
+        waitUntil("拜厄 is chosen again") { book.buttons["拜厄"].isSelected }
+
         let lessons = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'course_entry_'"))
         require(lessons.firstMatch, "the lesson list")
 

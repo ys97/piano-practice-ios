@@ -97,16 +97,7 @@ final class ScoreModel {
     // MARK: - Piece and score
 
     func attach(_ t: Tokens) {
-        web.onLoaded = { [weak self] l in
-            self?.loadingXml = nil
-            self?.state.scoreLoaded(l)
-            self?.setLoaded(l)
-        }
-        web.onError = { [weak self] e in
-            self?.loadingXml = nil
-            self?.state.scoreFailed()
-            self?.error = e
-        }
+        listenForLoad(onScreen: true)
         web.onMeasureTap = { [weak self] in self?.measureTap($0) }
         web.onMeasureLongPress = { [weak self] in self?.measureLongPress($0) }
         theme(t)
@@ -120,10 +111,27 @@ final class ScoreModel {
         setActivity(.idle)
         // The model outlives the page; the hands and their planning do not.
         robot = nil
-        web.onLoaded = { _ in }
-        web.onError = { _ in }
+        listenForLoad(onScreen: false)
         web.onMeasureTap = { _ in }
         web.onMeasureLongPress = { _ in }
+    }
+
+    /// Where the page's load results go. A score can finish loading after the page has gone: its result must
+    /// still be kept, or the page would find it still loading when it comes back, and wait for it for good.
+    private func listenForLoad(onScreen: Bool) {
+        web.onLoaded = { [weak self] l in
+            guard let self else { return }
+            loadingXml = nil
+            state.scoreLoaded(l)
+            // Off screen it is only kept, and shown by `attach`: showing it starts a new pass, which would stop
+            // whatever another page is playing.
+            if onScreen { setLoaded(l) }
+        }
+        web.onError = { [weak self] e in
+            self?.loadingXml = nil
+            self?.state.scoreFailed()
+            self?.error = e
+        }
     }
 
     func theme(_ t: Tokens) {
@@ -730,6 +738,9 @@ struct ScoreScreen: View {
                     WebViewHost(view: state.scoreWeb.view)
                         .clipShape(.rect(cornerRadius: 22))
                         .padding(.horizontal, 4)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityLabel("乐谱")
+                        .accessibilityValue(m.loaded == nil ? "正在加载" : "共 \(m.measures) 小节")
                         .accessibilityIdentifier("score_web")
                     if let robot = m.robot {
                         RobotHandsWindow(robot: robot, shown: showRobot, place: s.handsPlace, area: geo.size) { p in state.updateSettings { $0.handsPlace = p } }

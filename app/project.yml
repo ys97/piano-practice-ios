@@ -30,11 +30,16 @@ targets:
       - path: Resources/Web
         type: folder
         buildPhase: resources
+      # The Icon Composer icon: one file to Xcode, compiled into Assets.car.
+      - path: AppIcon.icon
+        type: file
+        buildPhase: resources
     dependencies:
       - package: ZIPFoundation
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.nimrc.piano
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "1,2"
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: 钢琴练习

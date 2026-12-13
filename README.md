@@ -62,6 +62,7 @@ own, and reconnects when the keyboard is plugged back in. For a Bluetooth MIDI k
 | Path | What |
 | --- | --- |
 | `app/project.yml` | XcodeGen spec: app, unit-test and UI-test targets, iOS 27.2, ZIPFoundation via SwiftPM |
+| `app/AppIcon.icon` | the app icon, an Icon Composer file (琴键: four white and two black keys on steel blue); the system draws its dark, tinted and clear looks |
 | `app/PianoPractice/Music` | notes, spelling, intervals, chord names, staff geometry |
 | `app/PianoPractice/MIDI` | CoreMIDI controller (hot-plug, auto-connect), UMP → bytes → `MidiParser`, input hub, onsets |
 | `app/PianoPractice/Audio` | AVAudioEngine source node (sampled piano, synth fallback, metronome on exact frames), player, loopback guard |
@@ -208,6 +209,7 @@ CourseScores, Entertainer, HandsWeb, MusicXml, ScoreWebParse, Course, PianoSampl
 - **Samples:** every bundled sample decodes on iOS with its full length.
 - **Web pages:** OSMD and the robot-hands page in a real `WKWebView`, held in the app's window as the app holds them.
   WebKit suspends the helper processes of a page whose web view is in no window, IndexedDB included.
+  跟弹 keeps a score that finishes loading after the page has gone, and shows it when the page comes back.
 
 UpdateManifestTest is not ported because the update checker is not.
 
@@ -221,10 +223,15 @@ on-screen keys:
 | `SmokeTests` | Every page opens from the rail and its bar holds all its items; VoiceOver can name every control (the system's accessibility audit); the MIDI devices and 设置 sheets open. |
 | `FlowTests.testSightReading…` | 识谱: turn on 显示音名, play the hinted key, see the answer counted; change the clef; open the options. |
 | `FlowTests.testFollowABuiltInPiece` | 跟弹: pick 欢乐颂 from 曲目, start from the top, play the hinted keys until the cursor is in measure 2. |
-| `FlowTests.testCourseOpensALesson` | 教程: the lesson list, the 目录 sheet, a lesson opening in 跟弹. |
+| `FlowTests.testScoreLoadsAfterLeavingWhileItLoads` | 跟弹: leave for 教程 while the score is still loading, come back after 5 s, find it loaded (第 1 小节) and its music drawn on the page. |
+| `FlowTests.testScoreIsDrawnWhenThePageComesBack` | 跟弹: leave a loaded score for 教程 and come back to its music drawn, not a blank page under the cursor. |
+| `FlowTests.testCourseOpensALesson` | 教程: switch the book to 小汤1 and back with a tap on each segment, the lesson list, the 目录 sheet, a lesson opening in 跟弹. |
 | `FlowTests.testIntervalRound` | 音程: read the question, play its answer, see it counted, ask for the next one. |
 | `FlowTests.testMetronome` | 节拍器: tempo by step and by preset, time signature, start and stop. |
 | `FlowTests.testSettingsSurviveARelaunch` | 设置: switch to do-re-mi names, relaunch, find the setting and the keys' names kept. |
+
+"Drawn" is checked on the pixels: the `score_web` element must be loaded (its value 共 N 小节) and more than 1 % of its
+screenshot must be far lighter or darker than the paper, which the cursor alone is not.
 
 The tests launch the app in **test mode**, set by launch arguments, so a run does not depend on what ran before
 or on the machine:
