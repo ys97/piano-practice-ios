@@ -285,4 +285,12 @@ struct EntertainerTests {
         #expect(!xml.contains("<time-modification>"))
         #expect(!xml.contains("<type>16th</type>"))
     }
+
+    @Test func endsOnE5AndC6OverC2() throws {
+        let score = try ScoreJSON.parse(CourseScoresTests.extractJson(xml)).score
+        let last = try #require(score.steps.last)
+        #expect(last.measure == 39)
+        #expect(score.expected(last, .right) == [76, 84])
+        #expect(score.expected(last, .left) == [36])
+    }
 }
