@@ -34,5 +34,17 @@
     "title": "The Entertainer (simplified)",
     "zh": "演艺人（简化版）",
     "bpm": 100
+  },
+  {
+    "file": "jingle-bells.musicxml",
+    "title": "Jingle Bells (chorus)",
+    "zh": "铃儿响叮当",
+    "bpm": 100
+  },
+  {
+    "file": "we-wish-you-a-merry-christmas.musicxml",
+    "title": "We Wish You a Merry Christmas",
+    "zh": "祝你圣诞快乐",
+    "bpm": 96
   }
 ]

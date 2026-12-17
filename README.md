@@ -210,7 +210,7 @@ The score itself stays sharp: no glass is drawn over it.
 
 `app/PianoPracticeTests` holds Swift Testing ports of the Android unit tests (MidiParser, Onsets, Interval, StaffLayout,
 Accompaniment, PracticeStore, Quiz, Recording, RepeatsAndMeter, Rhythm, Scoring, TempoFollower, WaitFollower,
-CourseScores, Entertainer, HandsWeb, MusicXml, ScoreWebParse, Course, PianoSamples). They add:
+CourseScores, Entertainer, ChristmasSongs, HandsWeb, MusicXml, ScoreWebParse, Course, PianoSamples). They add:
 
 - **MIDI input:** UMP words fed through `MidiController`'s receive path into `AppState` and the input hub; the loopback guard; screen keys.
 - **Samples:** every bundled sample decodes on iOS with its full length.
