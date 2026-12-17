@@ -46,5 +46,17 @@
     "title": "We Wish You a Merry Christmas",
     "zh": "祝你圣诞快乐",
     "bpm": 96
+  },
+  {
+    "file": "santa-claus-is-comin-to-town.musicxml",
+    "title": "Santa Claus Is Comin' to Town",
+    "zh": "圣诞老人进城",
+    "bpm": 108
+  },
+  {
+    "file": "rudolph-the-red-nosed-reindeer.musicxml",
+    "title": "Rudolph the Red-Nosed Reindeer",
+    "zh": "红鼻子驯鹿鲁道夫",
+    "bpm": 100
   }
 ]
