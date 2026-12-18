@@ -240,7 +240,7 @@ struct PrimaryButton: View {
             .foregroundStyle(enabled ? t.onAccent : t.secondary)
             .frame(minHeight: 32)
         }
-        .buttonStyle(.glassProminent)
+        .glassProminentButtonStyle()
         .disabled(!enabled)
     }
 }
@@ -294,7 +294,7 @@ struct SoftButton: View {
             if selected && enabled { label.foregroundStyle(t.onAccent) } else { label }
         }
         .disabled(!enabled)
-        if selected { button.buttonStyle(.glassProminent) } else { button.buttonStyle(.glass) }
+        if selected { button.glassProminentButtonStyle() } else { button.glassButtonStyle() }
     }
 }
 
@@ -314,7 +314,7 @@ struct StepButton: View {
         Button(action: action) {
             Text(glyph).font(size: 24, weight: .medium).frame(minWidth: 24, minHeight: 32)
         }
-        .buttonStyle(.glass)
+        .glassButtonStyle()
         .disabled(!enabled)
     }
 }

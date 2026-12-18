@@ -1,5 +1,5 @@
+import Combine
 import Foundation
-import Observation
 import UniformTypeIdentifiers
 import WebKit
 import os
@@ -151,14 +151,13 @@ enum PlanState: CaseIterable { case idle, planning, ready, failed }
 /// The robot hands seen from above (`Web/hands`): fingering and motion planned once per piece in
 /// the page, then played in step with the demo. Calls before the page is ready are queued.
 @MainActor
-@Observable
-final class HandsWeb {
-    private(set) var planState = PlanState.idle
-    @ObservationIgnored private var ready = false
-    @ObservationIgnored private var queue: [String] = []
-    @ObservationIgnored private var loadStarted: Int64 = 0
-    @ObservationIgnored private let log = Logger(subsystem: "com.nimrc.piano", category: "HandsWeb")
-    @ObservationIgnored let view: WKWebView
+final class HandsWeb: ObservableObject {
+    @Published private(set) var planState = PlanState.idle
+    private var ready = false
+    private var queue: [String] = []
+    private var loadStarted: Int64 = 0
+    private let log = Logger(subsystem: "com.nimrc.piano", category: "HandsWeb")
+    let view: WKWebView
 
     private static let shim = """
     window.Android = {

@@ -3,7 +3,7 @@ name: PianoPractice
 options:
   bundleIdPrefix: com.nimrc
   deploymentTarget:
-    iOS: "27.2"
+    iOS: "16.0"
   createIntermediateGroups: true
   developmentLanguage: zh-Hans
 packages:
@@ -14,7 +14,7 @@ settings:
   base:
     SWIFT_VERSION: "6.0"
     MARKETING_VERSION: "0.5.0"
-    CURRENT_PROJECT_VERSION: "6"
+    CURRENT_PROJECT_VERSION: "8"
 targets:
   PianoPractice:
     type: application
@@ -59,6 +59,8 @@ targets:
   PianoPracticeTests:
     type: bundle.unit-test
     platform: iOS
+    # XCTest and Swift Testing are built for iOS 17; the tests run on current simulators. The app deploys to 16.
+    deploymentTarget: "17.0"
     sources:
       - path: PianoPracticeTests
         excludes: [Resources]
@@ -70,6 +72,8 @@ targets:
   PianoPracticeUITests:
     type: bundle.ui-testing
     platform: iOS
+    # XCTest and Swift Testing are built for iOS 17; the tests run on current simulators. The app deploys to 16.
+    deploymentTarget: "17.0"
     sources:
       - PianoPracticeUITests
     dependencies:

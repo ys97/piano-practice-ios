@@ -34,7 +34,7 @@ struct Heatmap: View {
                             Text(e > 0 ? "\(e)" : "·").font(size: 16, weight: .bold).foregroundStyle(ink)
                         }
                         .frame(width: 44, height: 44)
-                        .background(t.chip.mix(with: t.wrong, by: [0, 0.3, 0.6, 0.95][level]), in: .rect(cornerRadius: 6))
+                        .background(t.chip.blend(with: t.wrong, by: [0, 0.3, 0.6, 0.95][level]), in: .rect(cornerRadius: 6))
                         .overlay { if let loop, loop.contains(m) { RoundedRectangle(cornerRadius: 6).stroke(t.accent, lineWidth: 2.5) } }
                     }
                     .buttonStyle(.plain)
@@ -107,12 +107,12 @@ struct HistorySheet: View {
                         }
                         Spacer()
                         if let rec = a.recording {
-                            Button("回放") { onReplay(a) }.buttonStyle(.glass)
+                            Button("回放") { onReplay(a) }.glassButtonStyle()
                             Button("导出 MIDI") {
                                 exportName = "\(pieceName)-\(a.at).mid"
                                 exporting = MidiFile(data: SmfWriter.write(rec))
                             }
-                            .buttonStyle(.glass)
+                            .glassButtonStyle()
                         }
                     }
                     Heatmap(errors: Array(a.result.measureErrors.prefix(measures)), loop: a.loop) { _ in }
@@ -170,7 +170,7 @@ final class WebHostView: UIView {
 /// left or right edge (with the ‹ › button, or by dragging it mostly past the edge), where only a tab is left
 /// to bring it back. A hidden window takes no touches, so it never steals a tap or a scroll from the score.
 struct RobotHandsWindow: View {
-    let robot: HandsWeb
+    @ObservedObject var robot: HandsWeb
     let shown: Bool
     let place: HandsPlace
     let area: CGSize
@@ -215,7 +215,7 @@ struct RobotHandsWindow: View {
                     Button { onPlace(HandsPlace(x: place.x, y: place.y, dock: toLeft ? -1 : 1)) } label: {
                         Image(systemName: toLeft ? "chevron.backward" : "chevron.forward").frame(width: 22, height: 22)
                     }
-                    .buttonStyle(.glass)
+                    .glassButtonStyle()
                     .accessibilityLabel("收起机器手")
                     .padding(6)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: toLeft ? .topLeading : .topTrailing)
@@ -235,7 +235,7 @@ struct RobotHandsWindow: View {
                 Button { onPlace(HandsPlace(x: place.x, y: place.y, dock: 0)) } label: {
                     Image(systemName: left ? "chevron.forward" : "chevron.backward").frame(width: 20, height: tabH - 16)
                 }
-                .buttonStyle(.glass)
+                .glassButtonStyle()
                 .accessibilityLabel("展开机器手")
                 .simultaneousGesture(DragGesture()
                     .onChanged { tabDrag = $0.translation.height }

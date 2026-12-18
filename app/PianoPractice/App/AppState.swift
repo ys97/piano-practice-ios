@@ -1,5 +1,5 @@
+import Combine
 import Foundation
-import Observation
 import os
 
 enum Appearance: String, CaseIterable, Sendable {
@@ -72,35 +72,38 @@ struct BuiltInScore: Sendable {
     let bpm: Int
 }
 
+/// What the app shares across pages. A change to `midi` or `store` also counts as a change to the state, so a view
+/// that observes the state sees the MIDI status and the practice records; `input` changes with every key and is
+/// observed on its own, by the views that show it.
 @MainActor
-@Observable
-final class AppState {
-    private(set) var settings: Settings
+final class AppState: ObservableObject {
+    @Published private(set) var settings: Settings
     /// The score open in 跟弹; the 教程 page sets it before switching tabs.
-    private(set) var piece: Piece?
+    @Published private(set) var piece: Piece?
     /// The book shown on the 教程 page.
-    private(set) var book: Book
+    @Published private(set) var book: Book
 
-    @ObservationIgnored let input = InputHub()
-    @ObservationIgnored let audio = AudioEngine()
-    @ObservationIgnored let midi: MidiController
-    @ObservationIgnored let player: Player
-    @ObservationIgnored let store: PracticeStore
-    @ObservationIgnored let coursePacks: CoursePacks
-    @ObservationIgnored let builtIns: [BuiltInScore]
-    @ObservationIgnored private let prefs: UserDefaults
-    @ObservationIgnored private var courses: [Book: [CourseEntry]] = [:]
-    @ObservationIgnored private let log = Logger(subsystem: "com.nimrc.piano", category: "AppState")
+    let input = InputHub()
+    let audio = AudioEngine()
+    let midi: MidiController
+    let player: Player
+    let store: PracticeStore
+    let coursePacks: CoursePacks
+    let builtIns: [BuiltInScore]
+    private let prefs: UserDefaults
+    private var courses: [Book: [CourseEntry]] = [:]
+    private let log = Logger(subsystem: "com.nimrc.piano", category: "AppState")
 
     // Retained across tab switches so OSMD does not reload on tab re-entry.
-    @ObservationIgnored private(set) lazy var scoreWeb: ScoreWeb = {
+    private(set) lazy var scoreWeb: ScoreWeb = {
         let w = ScoreWeb()
         w.setTeacherVisible(settings.showTeacher)
         w.setZoom(Double(settings.scoreZoom) / 100)
         return w
     }()
-    @ObservationIgnored private(set) var lastLoadedXml: String?
-    @ObservationIgnored private(set) var lastLoadedScore: LoadedScore?
+    private(set) var lastLoadedXml: String?
+    private(set) var lastLoadedScore: LoadedScore?
+    private var forwards: Set<AnyCancellable> = []
 
     init(defaults: UserDefaults = TestMode.defaults("settings"), dataDir: URL? = nil, loadSamples: Bool = true) {
         prefs = defaults
@@ -117,6 +120,9 @@ final class AppState {
         }
         player = Player(audio: audio, midi: midi)
         sink.value = self
+        for child in [midi.objectWillChange, store.objectWillChange] {
+            child.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &forwards)
+        }
         if loadSamples {
             let audio = audio
             let log = log

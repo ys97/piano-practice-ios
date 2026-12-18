@@ -2,6 +2,8 @@ import SwiftUI
 
 @main
 struct PianoPracticeApp: App {
+    // Kept, not observed: the scene does not depend on the state's values, so a change to them does not rebuild
+    // the scene's root. RootView observes the state.
     @State private var state = AppState()
     @Environment(\.scenePhase) private var phase
 
@@ -15,7 +17,7 @@ struct PianoPracticeApp: App {
     var body: some Scene {
         WindowGroup {
             RootView(state: state, initialTab: AppTab.fromLaunchArguments())
-                .onChange(of: phase, initial: true) { _, p in
+                .onChangeCompat(of: phase, initial: true) { p in
                     switch p {
                     case .active:
                         // A practice instrument: the screen must not dim mid-piece.
@@ -67,13 +69,12 @@ enum AppTab: String, CaseIterable, Identifiable {
 
 /// Sheets the shared toolbar opens.
 @MainActor
-@Observable
-final class Chrome {
+final class Chrome: ObservableObject {
     // `-sheet settings` / `-sheet devices` opens one at launch (used for screenshots).
-    var showDevices = Chrome.launchSheet == "devices"
-    var showSettings = Chrome.launchSheet == "settings"
-    var toast: String?
-    @ObservationIgnored private var toastTask: Task<Void, Never>?
+    @Published var showDevices = Chrome.launchSheet == "devices"
+    @Published var showSettings = Chrome.launchSheet == "settings"
+    @Published var toast: String?
+    private var toastTask: Task<Void, Never>?
 
     private static var launchSheet: String? {
         let args = ProcessInfo.processInfo.arguments
@@ -92,7 +93,7 @@ final class Chrome {
 
 /// The pages' models, kept for the life of the app, so a page is as you left it when you come back to it.
 @MainActor
-final class Pages {
+final class Pages: ObservableObject {
     let sight = SightModel()
     let interval = IntervalModel()
     let metronome = MetronomeModel()
@@ -105,17 +106,18 @@ final class Pages {
 }
 
 struct RootView: View {
-    let state: AppState
+    @ObservedObject var state: AppState
     @State var tab: AppTab
-    @State private var chrome = Chrome()
-    @State private var pages: Pages
+    @StateObject private var chrome = Chrome()
+    @StateObject private var pages: Pages
     @Environment(\.colorScheme) private var systemScheme
     @Environment(\.verticalSizeClass) private var vertical
 
     init(state: AppState, initialTab: AppTab = .live) {
-        self.state = state
+        _state = ObservedObject(wrappedValue: state)
         _tab = State(initialValue: initialTab)
-        _pages = State(initialValue: Pages(state: state))
+        // Built once, when the view first appears; a later init of RootView does not build the models again.
+        _pages = StateObject(wrappedValue: Pages(state: state))
     }
 
     private var scheme: ColorScheme? {
@@ -143,7 +145,7 @@ struct RootView: View {
         .sheet(isPresented: $chrome.showDevices) { DevicesSheet(state: state) }
         .sheet(isPresented: $chrome.showSettings) { SettingsSheet(state: state) }
         .tint(dark ? Tokens.dark.accent : Tokens.light.accent)
-        .environment(chrome)
+        .environmentObject(chrome)
         .environment(\.tokens, dark ? .dark : .light)
         .environment(\.compact, vertical == .compact)
         .preferredColorScheme(scheme)
@@ -157,14 +159,14 @@ struct RootView: View {
                     .font(.callout.weight(.medium))
                     .padding(.horizontal, 20)
                     .padding(.vertical, 12)
-                    .glassEffect(.regular, in: .capsule)
+                    .glassBackground(in: .capsule)
                     .padding(.bottom, 72)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                     .accessibilityIdentifier("toast")
             }
         }
         .animation(.snappy, value: chrome.toast)
-        .onChange(of: state.midi.state.status) { _, s in
+        .onChangeCompat(of: state.midi.state.status) { s in
             switch s {
             case .lost: chrome.show("\(state.midi.state.lost ?? "MIDI 键盘") 已断开，插回后会自动重连")
             case .connected: chrome.show("已连接 \(state.midi.state.connected?.name ?? "MIDI 键盘")")
@@ -179,8 +181,7 @@ struct RootView: View {
             .background(dark ? Tokens.dark.canvas : Tokens.light.canvas)
             // The rail names the page; the bar keeps its width for the page's controls.
             .navigationTitle(t.zh)
-            .toolbarTitleDisplayMode(.inline)
-            .toolbar(removing: .title)
+            .barTitleRemoved()
     }
 
     @ViewBuilder
@@ -224,7 +225,7 @@ private struct Rail: View {
                 }
             }
             .padding(4)
-            .glassEffect(.regular, in: .rect(cornerRadius: 22))
+            .glassBackground(in: .rect(cornerRadius: 22))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(width: 68)
@@ -237,14 +238,28 @@ private struct Rail: View {
 }
 
 /// MIDI status and settings, at the trailing end of every page's toolbar.
+/// Pages pick it on iOS 26 and later, and `SharedToolbarItems` alone before.
+@available(iOS 26, *)
 struct SharedToolbar: ToolbarContent {
     let state: AppState
-    @Environment(Chrome.self) private var chrome
+
+    var body: some ToolbarContent {
+        ToolbarSpacer(.fixed, placement: .topBarTrailing)
+        SharedToolbarItems(state: state)
+    }
+}
+
+/// The MIDI status and settings buttons, sharing one glass capsule on iOS 26 and later.
+///
+/// A toolbar's content cannot branch on the system version before iOS 17.5 (`if #available` in a toolbar builder
+/// may crash on older systems), so pages branch where they attach the toolbar, and every version shares the items.
+struct SharedToolbarItems: ToolbarContent {
+    @ObservedObject var state: AppState
+    @EnvironmentObject private var chrome: Chrome
     @Environment(\.compact) private var compact
     @Environment(\.tokens) private var t
 
     var body: some ToolbarContent {
-        ToolbarSpacer(.fixed, placement: .topBarTrailing)
         ToolbarItemGroup(placement: .topBarTrailing) {
             let (mark, color, text) = status
             Button { chrome.showDevices = true } label: {

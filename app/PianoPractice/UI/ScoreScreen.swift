@@ -11,46 +11,45 @@ private let gate = 0.92
 
 /// 跟弹: everything the page does, outside the view so input callbacks always see current state.
 @MainActor
-@Observable
-final class ScoreModel {
+final class ScoreModel: ObservableObject {
     enum Activity { case idle, run, demo, replay }
 
-    @ObservationIgnored let state: AppState
-    private(set) var loaded: LoadedScore?
-    var error: String?
-    private(set) var pieceKey: String?
-    var handsChoice = HandSelection.both { didSet { rebuild() } }
-    var loopOn = false { didSet { if loopOn != oldValue { rebuild() } } }
-    private(set) var loopLo = 0
-    private(set) var loopHi = 0
-    var followMode = FollowMode.wait {
+    let state: AppState
+    @Published private(set) var loaded: LoadedScore?
+    @Published var error: String?
+    @Published private(set) var pieceKey: String?
+    @Published var handsChoice = HandSelection.both { didSet { rebuild() } }
+    @Published var loopOn = false { didSet { if loopOn != oldValue { rebuild() } } }
+    @Published private(set) var loopLo = 0
+    @Published private(set) var loopHi = 0
+    @Published var followMode = FollowMode.wait {
         didSet {
             jumpMeasure = nil
             rebuild()
         }
     }
-    var keyHint = true
-    var previewHands = false { didSet { previewRobot() } }
-    private(set) var activity = Activity.idle
-    var status = ""
-    private(set) var wrongKey: Int?
-    private(set) var countIn: Int?
-    private(set) var lastResult: PassResult?
-    private(set) var passedJustNow = false
-    private(set) var playing: Set<Int> = []
-    private(set) var version = 0
-    private(set) var chosenPercent: Double?
-    private(set) var robot: HandsWeb?
-    private(set) var tempo: TempoFollower?
-    private(set) var elastic: ElasticFollower?
-    @ObservationIgnored private(set) var follower: WaitFollower?
-    @ObservationIgnored private var nextStatus: String?
-    @ObservationIgnored private var jumpMeasure: Int?
-    @ObservationIgnored private var scorer: PassScorer?
-    @ObservationIgnored private var recorder: Recorder?
-    @ObservationIgnored private var holdChecker: HoldChecker?
-    @ObservationIgnored private var task: Task<Void, Never>?
-    @ObservationIgnored private var loadingXml: String?
+    @Published var keyHint = true
+    @Published var previewHands = false { didSet { previewRobot() } }
+    @Published private(set) var activity = Activity.idle
+    @Published var status = ""
+    @Published private(set) var wrongKey: Int?
+    @Published private(set) var countIn: Int?
+    @Published private(set) var lastResult: PassResult?
+    @Published private(set) var passedJustNow = false
+    @Published private(set) var playing: Set<Int> = []
+    @Published private(set) var version = 0
+    @Published private(set) var chosenPercent: Double?
+    @Published private(set) var robot: HandsWeb?
+    @Published private(set) var tempo: TempoFollower?
+    @Published private(set) var elastic: ElasticFollower?
+    private(set) var follower: WaitFollower?
+    private var nextStatus: String?
+    private var jumpMeasure: Int?
+    private var scorer: PassScorer?
+    private var recorder: Recorder?
+    private var holdChecker: HoldChecker?
+    private var task: Task<Void, Never>?
+    private var loadingXml: String?
 
     init(state: AppState) {
         self.state = state
@@ -708,8 +707,8 @@ extension Array {
 }
 
 struct ScoreScreen: View {
-    let state: AppState
-    let model: ScoreModel
+    @ObservedObject var state: AppState
+    @ObservedObject var model: ScoreModel
     @State private var showPieces = false
     @State private var showOptions = false
     @State private var showHistory = false
@@ -755,12 +754,12 @@ struct ScoreScreen: View {
         }
         .onAppear { m.attach(t) }
         .onDisappear { m.detach() }
-        .onChange(of: state.piece?.key) { m.pieceChanged() }
-        .onChange(of: t) { _, nt in m.theme(nt) }
-        .onChange(of: s.scoreZoom) { _, z in state.scoreWeb.setZoom(Double(z) / 100) }
-        .onChange(of: s.showHands) { m.syncRobot() }
+        .onChangeCompat(of: state.piece?.key) { _ in m.pieceChanged() }
+        .onChangeCompat(of: t) { nt in m.theme(nt) }
+        .onChangeCompat(of: s.scoreZoom) { z in state.scoreWeb.setZoom(Double(z) / 100) }
+        .onChangeCompat(of: s.showHands) { _ in m.syncRobot() }
         .onInput(state.input) { model.on($0) }
-        .toolbar { toolbar }
+        .apply { withToolbar($0) }
         .sheet(isPresented: $showPieces) { piecesSheet }
         .sheet(isPresented: $showOptions) { optionsSheet }
         .sheet(isPresented: $showHistory) {
@@ -842,10 +841,53 @@ struct ScoreScreen: View {
     }
 
     // Only what is used while playing sits on the bar: piece, speed, demo, start / stop. The rest is in 练习选项.
-    @ToolbarContentBuilder
-    private var toolbar: some ToolbarContent {
+    // The bar, by the system's version: the items are the same; iOS 26 and 27 add how the bar treats them.
+    @ViewBuilder
+    private func withToolbar(_ page: some View) -> some View {
         let m = model
-        ToolbarItem(placement: .topBarLeading) {
+        if #available(iOS 27, *) {
+            page.toolbar {
+                pieceItem
+                    .visibilityPriority(.high)
+                if let c = m.piece?.course, !compact { courseItems(c) }
+                speedItem
+                // On a bar too narrow for everything, the system moves items into 更多, lowest priority first.
+                if !m.busy {
+                    demoItem
+                        .visibilityPriority(.low)
+                }
+                // The page's one main action, always in the same corner.
+                mainItem
+                    .visibilityPriority(.high)
+                optionsItem
+                SharedToolbar(state: state)
+            }
+        } else if #available(iOS 26, *) {
+            page.toolbar {
+                pieceItem
+                if let c = m.piece?.course, !compact { courseItems(c) }
+                speedItem
+                if !m.busy { demoItem }
+                mainItem
+                optionsItem
+                SharedToolbar(state: state)
+            }
+        } else {
+            page.toolbar {
+                pieceItem
+                if let c = m.piece?.course, !compact { courseItems(c) }
+                speedItem
+                if !m.busy { demoItem }
+                mainItem
+                optionsItem
+                SharedToolbarItems(state: state)
+            }
+        }
+    }
+
+    private var pieceItem: some ToolbarContent {
+        let m = model
+        return ToolbarItem(placement: .topBarLeading) {
             Button { showPieces = true } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "music.note")
@@ -859,37 +901,45 @@ struct ScoreScreen: View {
             .accessibilityValue(m.piece?.name ?? "")
             .accessibilityIdentifier("score_piece")
         }
-        .visibilityPriority(.high)
-        if let c = m.piece?.course, !compact {
-            ToolbarItemGroup(placement: .topBarLeading) {
-                Button("上一首", systemImage: "chevron.backward") { state.openCourse(c.book, c.index - 1) }.disabled(m.busy || c.index <= 0)
-                Button("下一首", systemImage: "chevron.forward") { state.openCourse(c.book, c.index + 1) }
-                    .disabled(m.busy || c.index + 1 >= state.course(c.book).count)
-            }
+    }
+
+    private func courseItems(_ c: CourseRef) -> some ToolbarContent {
+        let m = model
+        return ToolbarItemGroup(placement: .topBarLeading) {
+            Button("上一首", systemImage: "chevron.backward") { state.openCourse(c.book, c.index - 1) }.disabled(m.busy || c.index <= 0)
+            Button("下一首", systemImage: "chevron.forward") { state.openCourse(c.book, c.index + 1) }
+                .disabled(m.busy || c.index + 1 >= state.course(c.book).count)
         }
-        ToolbarItem(placement: .topBarLeading) { SpeedControl(model: m) }
-        // On a bar too narrow for everything, the system moves items into 更多, lowest priority first.
-        if !m.busy {
-            ToolbarItem(placement: .topBarTrailing) {
-                BarButton("示范", systemImage: "play") { m.setActivity(.demo) }
-                    .disabled(m.loaded == nil)
-                    .accessibilityIdentifier("score_demo")
-            }
-            .visibilityPriority(.low)
+    }
+
+    private var speedItem: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) { SpeedControl(model: model) }
+    }
+
+    private var demoItem: some ToolbarContent {
+        let m = model
+        return ToolbarItem(placement: .topBarTrailing) {
+            BarButton("示范", systemImage: "play") { m.setActivity(.demo) }
+                .disabled(m.loaded == nil)
+                .accessibilityIdentifier("score_demo")
         }
-        // The page's one main action, always in the same corner.
-        ToolbarItem(placement: .topBarTrailing) {
+    }
+
+    private var mainItem: some ToolbarContent {
+        let m = model
+        return ToolbarItem(placement: .topBarTrailing) {
             Button(action: mainAction) { MainActionLabel(mainTitle) }
-                .buttonStyle(.glassProminent)
+                .glassProminentButtonStyle()
                 .disabled(m.loaded == nil)
                 .accessibilityIdentifier("score_main")
         }
-        .visibilityPriority(.high)
+    }
+
+    private var optionsItem: some ToolbarContent {
         ToolbarItem(placement: .topBarTrailing) {
             Button("练习选项", systemImage: "ellipsis") { showOptions = true }
                 .accessibilityIdentifier("score_options")
         }
-        SharedToolbar(state: state)
     }
 
     private var mainTitle: String {
@@ -925,7 +975,7 @@ struct ScoreScreen: View {
                                 .tint(.primary)
                                 .accessibilityIdentifier("piece_\(imp.key)")
                             Spacer()
-                            Button("删除", role: .destructive) { state.store.deleteImport(imp.key) }.buttonStyle(.glass)
+                            Button("删除", role: .destructive) { state.store.deleteImport(imp.key) }.glassButtonStyle()
                         }
                     }
                 }
@@ -1040,7 +1090,7 @@ struct ScoreScreen: View {
 
 /// − ♩ 60 +, big enough to hit from the bench; steps along `TempoScale.stops`. Tapping the readout toggles 慢速 / 原速.
 private struct SpeedControl: View {
-    let model: ScoreModel
+    @ObservedObject var model: ScoreModel
     @Environment(\.tokens) private var t
     @Environment(\.compact) private var compact
 

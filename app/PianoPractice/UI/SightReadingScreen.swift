@@ -2,20 +2,19 @@ import SwiftUI
 
 /// 识谱 preferences, in their own defaults domain like Android's `sight_prefs`.
 @MainActor
-@Observable
-final class SightModel {
+final class SightModel: ObservableObject {
     private let prefs = TestMode.defaults("sight_prefs")
-    private(set) var clef: ClefChoice
-    private(set) var range: (Int, Int)
-    private(set) var accidentals: Bool
-    private(set) var keySignature: KeySignature
-    private(set) var mode: SightMode
-    private(set) var hint: Bool
-    private(set) var session: SightReadingSession
-    private(set) var version = 0
-    var wrongKey: Int?
-    var hitFlash: ([SpelledNote], Clef)?
-    var message = ""
+    @Published private(set) var clef: ClefChoice
+    @Published private(set) var range: (Int, Int)
+    @Published private(set) var accidentals: Bool
+    @Published private(set) var keySignature: KeySignature
+    @Published private(set) var mode: SightMode
+    @Published private(set) var hint: Bool
+    @Published private(set) var session: SightReadingSession
+    @Published private(set) var version = 0
+    @Published var wrongKey: Int?
+    @Published var hitFlash: ([SpelledNote], Clef)?
+    @Published var message = ""
 
     init() {
         let p = prefs
@@ -115,8 +114,8 @@ final class SightModel {
 }
 
 struct SightReadingScreen: View {
-    let state: AppState
-    let model: SightModel
+    @ObservedObject var state: AppState
+    @ObservedObject var model: SightModel
     @State private var showOptions = false
     @Environment(\.tokens) private var t
     @Environment(\.compact) private var compact
@@ -163,40 +162,90 @@ struct SightReadingScreen: View {
             Keyboard(state: state, low: min(36, allowed.lowerBound), high: min(96, max(84, allowed.upperBound)), marks: marks, glyphs: glyphs)
         }
         .onInput(state.input) { model.on($0, state.settings) }
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                BarPicker("谱号", ClefChoice.allCases.map(\.zh), selected: ClefChoice.allCases.firstIndex(of: m.clef)) { m.setClef(ClefChoice.allCases[$0]) }
-                    .accessibilityIdentifier("sight_clef")
-            }
-            .visibilityPriority(.high)
-            ToolbarItem(placement: .topBarLeading) {
-                Toggle("显示音名", isOn: Binding(get: { m.hint }, set: { m.setHint($0) }))
-                    .toggleStyle(.button)
-                    .accessibilityIdentifier("sight_hint")
-            }
-            // On a bar too narrow for everything, the system moves items into 更多, lowest priority first.
-            ToolbarItem(placement: .topBarTrailing) {
-                BarButton("听目标音", systemImage: "speaker.wave.2") { state.playReference(target.notes.map(\.midi)) }
-                    .accessibilityIdentifier("sight_listen")
-            }
-            .visibilityPriority(.low)
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("跳过") { m.skip() }
-                    .accessibilityIdentifier("sight_skip")
-            }
-            .visibilityPriority(.high)
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("识谱选项", systemImage: "ellipsis") { showOptions = true }
-                    .accessibilityIdentifier("sight_options")
-            }
-            SharedToolbar(state: state)
-        }
+        .apply { withToolbar($0) }
         .sheet(isPresented: $showOptions) { SightOptions(model: model, naming: s.naming) }
+    }
+
+    // The bar, by the system's version: the items are the same; iOS 26 and 27 add how the bar treats them.
+    @ViewBuilder
+    private func withToolbar(_ page: some View) -> some View {
+        if #available(iOS 27, *) {
+            page.toolbar {
+                clefItem
+                    .visibilityPriority(.high)
+                hintItem
+                // On a bar too narrow for everything, the system moves items into 更多, lowest priority first.
+                listenItem
+                    .visibilityPriority(.low)
+                skipItem
+                    .visibilityPriority(.high)
+                optionsItem
+                SharedToolbar(state: state)
+            }
+        } else if #available(iOS 26, *) {
+            page.toolbar {
+                clefItem
+                hintItem
+                listenItem
+                skipItem
+                optionsItem
+                SharedToolbar(state: state)
+            }
+        } else {
+            page.toolbar {
+                clefItem
+                hintItem
+                listenItem
+                skipItem
+                optionsItem
+                SharedToolbarItems(state: state)
+            }
+        }
+    }
+
+    private var clefItem: some ToolbarContent {
+        let m = model
+        return ToolbarItem(placement: .topBarLeading) {
+            BarPicker("谱号", ClefChoice.allCases.map(\.zh), selected: ClefChoice.allCases.firstIndex(of: m.clef)) { m.setClef(ClefChoice.allCases[$0]) }
+                .accessibilityIdentifier("sight_clef")
+        }
+    }
+
+    private var hintItem: some ToolbarContent {
+        let m = model
+        return ToolbarItem(placement: .topBarLeading) {
+            Toggle("显示音名", isOn: Binding(get: { m.hint }, set: { m.setHint($0) }))
+                .toggleStyle(.button)
+                .accessibilityIdentifier("sight_hint")
+        }
+    }
+
+    private var listenItem: some ToolbarContent {
+        let target = model.session.current
+        return ToolbarItem(placement: .topBarTrailing) {
+            BarButton("听目标音", systemImage: "speaker.wave.2") { state.playReference(target.notes.map(\.midi)) }
+                .accessibilityIdentifier("sight_listen")
+        }
+    }
+
+    private var skipItem: some ToolbarContent {
+        let m = model
+        return ToolbarItem(placement: .topBarTrailing) {
+            Button("跳过") { m.skip() }
+                .accessibilityIdentifier("sight_skip")
+        }
+    }
+
+    private var optionsItem: some ToolbarContent {
+        ToolbarItem(placement: .topBarTrailing) {
+            Button("识谱选项", systemImage: "ellipsis") { showOptions = true }
+                .accessibilityIdentifier("sight_options")
+        }
     }
 }
 
 private struct SightOptions: View {
-    let model: SightModel
+    @ObservedObject var model: SightModel
     let naming: NoteNaming
 
     var body: some View {

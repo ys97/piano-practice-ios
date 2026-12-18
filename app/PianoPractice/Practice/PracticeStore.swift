@@ -1,6 +1,6 @@
+import Combine
 import CryptoKit
 import Foundation
-import Observation
 
 /// One scored pass of a piece. `percent` is the tempo in percent of the target, rounded down; `loop` the measures, nil for the whole piece.
 struct Attempt: Equatable, Sendable {
@@ -51,8 +51,7 @@ func nowMillis() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
 /// `keepRecordings` attempts keep their recording. In-memory caches and `version` update
 /// synchronously while disk writes run atomically on a serial queue.
 @MainActor
-@Observable
-final class PracticeStore {
+final class PracticeStore: ObservableObject {
     static let maxAttempts = 200
     static let keepRecordings = 10
     private static let importPrefix = "import:"
@@ -61,16 +60,18 @@ final class PracticeStore {
     private static let sessionFile = "session.json"
 
     /// Bumped on every write so screens can re-read.
-    private(set) var version = 0
+    @Published private(set) var version = 0
 
-    @ObservationIgnored private let dir: URL
-    @ObservationIgnored private var cache: [String: PieceRecord] = [:]
-    @ObservationIgnored private var courseCache: [String: CourseState] = [:]
-    @ObservationIgnored private var importsCache: [ImportedScore]?
-    @ObservationIgnored private var pendingXml: [String: String] = [:]
-    @ObservationIgnored private var sessionLoaded = false
-    @ObservationIgnored private var lastOpened: String?
-    @ObservationIgnored private let writer = DispatchQueue(label: "practice-store-writer")
+    private let dir: URL
+    private var cache: [String: PieceRecord] = [:]
+    private var courseCache: [String: CourseState] = [:]
+    private var importsCache: [ImportedScore]?
+    private var pendingXml: [String: String] = [:]
+    private var sessionLoaded = false
+    private var lastOpened: String?
+    private let writer = DispatchQueue(label: "practice-store-writer")
+    /// The last `stats`, for the `version` and day it was worked out for: it reads every record file.
+    private var statsCache: (version: Int, day: Date, stats: PracticeStats)?
 
     init(dir: URL) { self.dir = dir }
 
@@ -125,6 +126,14 @@ final class PracticeStore {
 
     /// Global practice stats across all cached and stored piece records.
     func stats(now: Int64 = nowMillis()) -> PracticeStats {
+        let today = Calendar.current.startOfDay(for: Date(timeIntervalSince1970: Double(now) / 1000))
+        if let c = statsCache, c.version == version, c.day == today { return c.stats }
+        let stats = computeStats(now: now)
+        statsCache = (version, today, stats)
+        return stats
+    }
+
+    private func computeStats(now: Int64) -> PracticeStats {
         var byFile: [String: PieceRecord] = [:]
         for (key, record) in cache { byFile[file(key).lastPathComponent] = record }
         let files = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []

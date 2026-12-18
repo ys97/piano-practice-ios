@@ -198,7 +198,7 @@ struct FeedbackView: View {
                     }
                 }
             }
-            .onChange(of: pickerItems) { _, items in
+            .onChangeCompat(of: pickerItems) { items in
                 Task { await load(items) }
             }
             .alert("感谢反馈", isPresented: $sent) {

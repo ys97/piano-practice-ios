@@ -1,19 +1,18 @@
 import SwiftUI
 
 @MainActor
-@Observable
-final class MetronomeModel {
+final class MetronomeModel: ObservableObject {
     private let prefs = TestMode.defaults("metronome_prefs")
-    private(set) var bpm: Int
-    private(set) var beats: Int
-    private(set) var unit: Int
-    private(set) var accent: Bool
-    private(set) var detect: Bool
-    private(set) var subdivision: Int
-    private(set) var running = false
-    private(set) var hits: [RhythmHit] = []
-    @ObservationIgnored let tap = TapTempo()
-    @ObservationIgnored var audio: AudioEngine?
+    @Published private(set) var bpm: Int
+    @Published private(set) var beats: Int
+    @Published private(set) var unit: Int
+    @Published private(set) var accent: Bool
+    @Published private(set) var detect: Bool
+    @Published private(set) var subdivision: Int
+    @Published private(set) var running = false
+    @Published private(set) var hits: [RhythmHit] = []
+    let tap = TapTempo()
+    var audio: AudioEngine?
 
     init() {
         let p = prefs
@@ -94,15 +93,14 @@ final class MetronomeModel {
 private let bpmPresets = [60, 72, 80, 92, 100, 120]
 
 struct MetronomeScreen: View {
-    let state: AppState
-    let model: MetronomeModel
+    @ObservedObject var state: AppState
+    @ObservedObject var model: MetronomeModel
     @State private var showOptions = false
     @Environment(\.tokens) private var t
     @Environment(\.compact) private var compact
 
     var body: some View {
         let m = model
-        let signatures = [(2, 4), (3, 4), (4, 4), (6, 8)]
         VStack(spacing: 0) {
             GeometryReader { geo in
                 let gap: CGFloat = compact ? 12 : 24
@@ -120,30 +118,7 @@ struct MetronomeScreen: View {
         .onAppear { m.audio = state.audio }
         .onDisappear { m.stop() }
         .onInput(state.input) { model.on($0) }
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                Segments("拍号", signatures.map { "\($0.0)/\($0.1)" }, selected: signatures.firstIndex { $0 == (m.beats, m.unit) }) { i in
-                    m.setTimeSig(signatures[i].0, signatures[i].1)
-                }
-                .accessibilityIdentifier("metronome_signature")
-            }
-            // The segments draw their own glass. Inside the bar's shared glass as well they sat glass in glass and
-            // overflowed it, and with animations off (as in UI tests) a tap at a segment's centre, its accessibility
-            // activation point, did not choose it.
-            .sharedBackgroundVisibility(.hidden)
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { m.toggle() } label: { MainActionLabel(m.running ? "停止" : "开始") }
-                    .buttonStyle(.glassProminent)
-                    .accessibilityIdentifier("metronome_toggle")
-            }
-            // The last to leave a bar too narrow for everything.
-            .visibilityPriority(.high)
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("节拍器选项", systemImage: "ellipsis") { showOptions = true }
-                    .accessibilityIdentifier("metronome_options")
-            }
-            SharedToolbar(state: state)
-        }
+        .apply { withToolbar($0) }
         .sheet(isPresented: $showOptions) {
             SheetForm(title: "节拍器选项") {
                 Section {
@@ -164,6 +139,67 @@ struct MetronomeScreen: View {
                     }
                 }
             }
+        }
+    }
+
+    // The bar, by the system's version: the items are the same; iOS 26 and 27 add how the bar treats them.
+    @ViewBuilder
+    private func withToolbar(_ page: some View) -> some View {
+        if #available(iOS 27, *) {
+            page.toolbar {
+                signatureItem
+                    // The segments draw their own glass. Inside the bar's shared glass as well they sat glass in glass and
+                    // overflowed it, and with animations off (as in UI tests) a tap at a segment's centre, its accessibility
+                    // activation point, did not choose it.
+                    .sharedBackgroundVisibility(.hidden)
+                toggleItem
+                    // The last to leave a bar too narrow for everything.
+                    .visibilityPriority(.high)
+                optionsItem
+                SharedToolbar(state: state)
+            }
+        } else if #available(iOS 26, *) {
+            page.toolbar {
+                signatureItem
+                    .sharedBackgroundVisibility(.hidden)
+                toggleItem
+                optionsItem
+                SharedToolbar(state: state)
+            }
+        } else {
+            page.toolbar {
+                signatureItem
+                toggleItem
+                optionsItem
+                SharedToolbarItems(state: state)
+            }
+        }
+    }
+
+    private var signatureItem: some ToolbarContent {
+        let m = model
+        let signatures = [(2, 4), (3, 4), (4, 4), (6, 8)]
+        return ToolbarItem(placement: .topBarLeading) {
+            Segments("拍号", signatures.map { "\($0.0)/\($0.1)" }, selected: signatures.firstIndex { $0 == (m.beats, m.unit) }) { i in
+                m.setTimeSig(signatures[i].0, signatures[i].1)
+            }
+            .accessibilityIdentifier("metronome_signature")
+        }
+    }
+
+    private var toggleItem: some ToolbarContent {
+        let m = model
+        return ToolbarItem(placement: .topBarTrailing) {
+            Button { m.toggle() } label: { MainActionLabel(m.running ? "停止" : "开始") }
+                .glassProminentButtonStyle()
+                .accessibilityIdentifier("metronome_toggle")
+        }
+    }
+
+    private var optionsItem: some ToolbarContent {
+        ToolbarItem(placement: .topBarTrailing) {
+            Button("节拍器选项", systemImage: "ellipsis") { showOptions = true }
+                .accessibilityIdentifier("metronome_options")
         }
     }
 

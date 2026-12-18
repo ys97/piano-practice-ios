@@ -2,7 +2,7 @@ import CoreAudioKit
 import SwiftUI
 
 struct DevicesSheet: View {
-    let state: AppState
+    @ObservedObject var state: AppState
     @State private var showBluetooth = false
     @Environment(\.tokens) private var t
 
@@ -48,7 +48,7 @@ private struct BluetoothMidiView: UIViewControllerRepresentable {
 }
 
 struct SettingsSheet: View {
-    let state: AppState
+    @ObservedObject var state: AppState
     @State private var showFeedback = false
     @Environment(\.tokens) private var t
 

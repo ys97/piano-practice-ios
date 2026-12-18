@@ -86,7 +86,7 @@ struct GrandStaff: View {
     }
 
     private func text(_ ctx: inout GraphicsContext, _ s: String, _ x: Double, _ y: Double, _ size: Double, _ color: Color, bold: Bool = false) {
-        ctx.draw(Text(s).font(.system(size: size, weight: bold ? .semibold : .regular)).foregroundStyle(color), at: CGPoint(x: x, y: y))
+        ctx.draw(Text(s).font(.system(size: size, weight: bold ? .semibold : .regular)).tinted(color), at: CGPoint(x: x, y: y))
     }
 
     private func drawStaff(_ ctx: inout GraphicsContext, _ c: StaffColors, _ f: Frame) {

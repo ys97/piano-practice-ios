@@ -1,6 +1,5 @@
 import AVFoundation
 import Foundation
-import Synchronization
 
 /// One AVAudioEngine source node whose render callback renders every sample. Metronome clicks
 /// and piano notes are placed at exact frame offsets, so timing follows the audio clock rather
@@ -30,12 +29,13 @@ final class AudioEngine: @unchecked Sendable {
     private let engine = AVAudioEngine()
     private var source: AVAudioSourceNode?
     private(set) var sampleRate: Int = 48_000
-    private let commands = Mutex<[@Sendable (Int64) -> Void]>([])
+    /// Commands for the render thread, and whether it has been silent for two seconds. One lock for both, so
+    /// the render thread takes no more locks than it did with `Mutex` and an atomic flag.
+    private let mailbox = Locked(Mailbox())
     /// Frame `frame` is heard at host-clock nanos `nanos`.
-    private let clock = Mutex<(frame: Int64, nanos: Int64)?>(nil)
-    private let metroTiming = Mutex<MetronomeTiming?>(nil)
-    private let samplesBox = Mutex<PianoSamples?>(nil)
-    private let idleFlag = Atomic<Bool>(false)
+    private let clock = Locked<(frame: Int64, nanos: Int64)?>(nil)
+    private let metroTiming = Locked<MetronomeTiming?>(nil)
+    private let samplesBox = Locked<PianoSamples?>(nil)
     private var running = false
     private var idleTimer: Timer?
 
@@ -51,6 +51,11 @@ final class AudioEngine: @unchecked Sendable {
     var samples: PianoSamples? {
         get { samplesBox.withLock { $0 } }
         set { samplesBox.withLock { $0 = newValue } }
+    }
+
+    private struct Mailbox {
+        var commands: [@Sendable (Int64) -> Void] = []
+        var idle = false
     }
 
     private final class MetroState {
@@ -135,7 +140,11 @@ final class AudioEngine: @unchecked Sendable {
             let format = AVAudioFormat(standardFormatWithSampleRate: Double(sampleRate), channels: 1)!
             let node = makeSource(format)
             engine.attach(node)
-            try? engine.connectNode(node, to: engine.mainMixerNode, format: format)
+            if #available(iOS 27, *) {
+                try? engine.connectNode(node, to: engine.mainMixerNode, format: format)
+            } else {
+                engine.connect(node, to: engine.mainMixerNode, format: format)
+            }
             source = node
             // UI tests strike keys and run the metronome; the machine they run on stays quiet.
             if TestMode.isOn { engine.mainMixerNode.outputVolume = 0 }
@@ -171,14 +180,14 @@ final class AudioEngine: @unchecked Sendable {
     @MainActor
     private func resume() {
         guard running, !engine.isRunning else { return }
-        idleFlag.store(false, ordering: .relaxed)
+        mailbox.withLock { $0.idle = false }
         clock.withLock { $0 = nil }
         try? engine.start()
     }
 
     @MainActor
     private func suspendIfIdle() {
-        if engine.isRunning, idleFlag.load(ordering: .relaxed) {
+        if engine.isRunning, mailbox.withLock({ $0.idle }) {
             engine.pause()
         }
     }
@@ -283,8 +292,10 @@ final class AudioEngine: @unchecked Sendable {
     }
 
     private func post(_ cmd: @escaping @Sendable (Int64) -> Void) {
-        commands.withLock { $0.append(cmd) }
-        idleFlag.store(false, ordering: .relaxed)
+        mailbox.withLock {
+            $0.commands.append(cmd)
+            $0.idle = false
+        }
         if !engine.isRunning {
             Task { @MainActor in self.resume() }
         }
@@ -341,9 +352,12 @@ final class AudioEngine: @unchecked Sendable {
             let heard = HostClock.nanos(fromHost: ts.mHostTime) + latency
             clock.withLock { $0 = (blockStart, heard) }
         }
-        let pending = commands.withLock { c -> [@Sendable (Int64) -> Void] in
-            let p = c
-            c.removeAll(keepingCapacity: true)
+        let wasIdle = idleFrames >= sampleRate * 2
+        let pending = mailbox.withLock { m -> [@Sendable (Int64) -> Void] in
+            let p = m.commands
+            m.commands.removeAll(keepingCapacity: true)
+            // Silent for two seconds up to the last block, and nothing new to do.
+            if wasIdle && p.isEmpty { m.idle = true }
             return p
         }
         for cmd in pending { cmd(blockStart) }
@@ -386,8 +400,8 @@ final class AudioEngine: @unchecked Sendable {
         for i in 0..<count { buf[i] = softClip(buf[i]) }
         framesWritten = blockEnd
         if voices.isEmpty && metro == nil {
+            // Reported to `suspendIfIdle` at the start of the next block, under the lock taken there anyway.
             idleFrames += count
-            if idleFrames >= sampleRate * 2 { idleFlag.store(true, ordering: .relaxed) }
         } else {
             idleFrames = 0
         }

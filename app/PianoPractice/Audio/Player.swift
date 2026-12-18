@@ -1,13 +1,12 @@
 import CoreMIDI
 import Foundation
-import Synchronization
 
 /// The last time `Player` sent each MIDI pitch on `channel`, to recognise Soft-Thru echoes of
 /// the app's own playback without rejecting the student's notes.
 final class LoopbackGuard: Sendable {
     static let defaultWindowNanos: Int64 = 100_000_000
     private let channel: Int
-    private let lastSent = Mutex([Int64](repeating: .min, count: 128))
+    private let lastSent = Locked([Int64](repeating: .min, count: 128))
 
     init(channel: Int = Player.appMidiChannel) { self.channel = channel }
 
@@ -37,8 +36,8 @@ final class Player {
     private let audio: AudioEngine
     nonisolated private let midi: MidiController
     private let queue = DispatchQueue(label: "player", qos: .userInteractive)
-    nonisolated private let generation = Mutex(0)
-    nonisolated private let sounding = Mutex(Set<Int>())
+    nonisolated private let generation = Locked(0)
+    nonisolated private let sounding = Locked(Set<Int>())
     nonisolated private let loopback = LoopbackGuard(channel: Player.appMidiChannel)
 
     init(audio: AudioEngine, midi: MidiController) {

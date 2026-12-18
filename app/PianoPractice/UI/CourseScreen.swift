@@ -13,13 +13,12 @@ func readPicked(_ url: URL) throws -> Data {
 
 /// 教程 state that outlives the page: the chosen pack, the last error, where the list was.
 @MainActor
-@Observable
-final class CourseModel {
-    @ObservationIgnored private let prefs = TestMode.defaults("course_prefs")
-    private(set) var selectedPackId: String?
-    var packVersion = 0
-    var error: String?
-    var topItem: String?
+final class CourseModel: ObservableObject {
+    private let prefs = TestMode.defaults("course_prefs")
+    @Published private(set) var selectedPackId: String?
+    @Published var packVersion = 0
+    @Published var error: String?
+    @Published var topItem: String?
 
     init() {
         selectedPackId = prefs.string(forKey: "selected_pack_id")
@@ -33,8 +32,8 @@ final class CourseModel {
 
 /// 教程: the chosen book's pieces from its index.json with their progress; tapping one opens it in 跟弹.
 struct CourseScreen: View {
-    let state: AppState
-    let model: CourseModel
+    @ObservedObject var state: AppState
+    @ObservedObject var model: CourseModel
     let onOpen: () -> Void
     @State private var picking = false
     @State private var showPacks = false
@@ -79,7 +78,6 @@ struct CourseScreen: View {
     }
 
     var body: some View {
-        @Bindable var model = model
         let _ = model.packVersion
         let error = model.error
         let allBooks = state.coursePacks.list()
@@ -117,15 +115,18 @@ struct CourseScreen: View {
                                                 ForEach(g.members, id: \.entry.id) { m in
                                                     EntryCard(entry: m.entry, progress: progress[m.index], current: m.index == current) { open(activeBook, entries, m.index) }
                                                         .id(m.entry.id)
+                                                        .reportsScrollPosition(m.entry.id)
                                                 }
                                             } header: {
                                                 Title(g.title, size: 22).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 8).padding(.top, 10)
                                                     .id("h-" + g.members[0].entry.id)
+                                                    .reportsScrollPosition("h-" + g.members[0].entry.id)
                                             }
                                         } else {
                                             ForEach(g.members, id: \.entry.id) { m in
                                                 EntryCard(entry: m.entry, progress: progress[m.index], current: m.index == current) { open(activeBook, entries, m.index) }
                                                     .id(m.entry.id)
+                                                    .reportsScrollPosition(m.entry.id)
                                             }
                                         }
                                     }
@@ -134,11 +135,11 @@ struct CourseScreen: View {
                                          criteria: criteriaText(settings.pass), error: error) { if let i = targetIndex { open(activeBook, entries, i) } }
                                 }
                             }
-                            .scrollTargetLayout()
+                            .scrollTargetLayoutCompat()
                             .padding(.horizontal, 12)
                             .padding(.bottom, 24)
                         }
-                        .scrollPosition(id: $model.topItem, anchor: .top)
+                        .scrollPositionCompat(id: $model.topItem, proxy: proxy)
                         .sheet(isPresented: $jumping) {
                             NavigationStack {
                                 ScrollView {
@@ -158,49 +159,7 @@ struct CourseScreen: View {
                 }
             }
         }
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                if let b = activeBook.builtin {
-                    Segments("教程", Book.allCases.map(\.zh), selected: Book.allCases.firstIndex(of: b)) { select(Book.allCases[$0].courseBook) }
-                        .accessibilityIdentifier("course_book")
-                } else {
-                    Button("\(activeBook.zh) ▾") { showPacks = true }
-                        .accessibilityIdentifier("course_book")
-                }
-            }
-            // The segments draw their own glass; the bar's shared glass is for the button (see MetronomeScreen).
-            .sharedBackgroundVisibility(activeBook.builtin != nil ? .hidden : .automatic)
-            // A smaller phone's bar has no room for it; the card below counts the same.
-            if width == .regular {
-                ToolbarItem(placement: .topBarLeading) {
-                    Text("已过关 \(passed) / \(entries.count)").font(.subheadline).foregroundStyle(t.secondary).fixedSize().padding(.horizontal, 8)
-                }
-                .sharedBackgroundVisibility(.hidden)
-            }
-            // On a bar too narrow for everything, the system moves items into 更多, lowest priority first.
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { jumping = true } label: {
-                    // The heading in view; a long one must not push the other items off the bar.
-                    Text((inView.map { groups[$0].title } ?? "目录") + " ▾").lineLimit(1).frame(maxWidth: compact ? 110 : 220)
-                }
-                .disabled(groups.isEmpty)
-                .accessibilityLabel("目录")
-                .accessibilityValue(inView.map { groups[$0].title } ?? "")
-                .accessibilityIdentifier("course_jump")
-            }
-            .visibilityPriority(.high)
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("已学到…") { picking = true }
-                    .disabled(entries.isEmpty)
-                    .accessibilityIdentifier("course_learned")
-            }
-            .visibilityPriority(.low)
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("教程", systemImage: "ellipsis") { showPacks = true }
-                    .accessibilityIdentifier("course_packs")
-            }
-            SharedToolbar(state: state)
-        }
+        .apply { withToolbar($0, BarInfo(book: activeBook, passed: passed, entries: entries.count, groups: groups, inView: inView)) }
         .sheet(isPresented: $picking) {
             SheetForm(title: "已学到哪一首？") {
                 Text("选中的这一首和它前面的都会标成已过关。").foregroundStyle(.secondary)
@@ -248,7 +207,7 @@ struct CourseScreen: View {
                                     if model.selectedPackId == b.id { model.selectPack(nil) }
                                     model.packVersion += 1
                                 }
-                                .buttonStyle(.glass)
+                                .glassButtonStyle()
                             }
                         }
                     }
@@ -274,8 +233,197 @@ struct CourseScreen: View {
         }
     }
 
+    /// What the bar shows, worked out with the page.
+    private struct BarInfo {
+        let book: CourseBook
+        let passed: Int
+        let entries: Int
+        let groups: [CourseGroup]
+        let inView: Int?
+    }
+
+    // The bar, by the system's version: the items are the same; iOS 26 and 27 add how the bar treats them.
+    @ViewBuilder
+    private func withToolbar(_ page: some View, _ bar: BarInfo) -> some View {
+        if #available(iOS 27, *) {
+            page.toolbar {
+                bookItem(bar)
+                    // The segments draw their own glass; the bar's shared glass is for the button (see MetronomeScreen).
+                    .sharedBackgroundVisibility(bar.book.builtin != nil ? .hidden : .automatic)
+                // A smaller phone's bar has no room for it; the card below counts the same.
+                if width == .regular {
+                    passedItem(bar)
+                        .sharedBackgroundVisibility(.hidden)
+                }
+                // On a bar too narrow for everything, the system moves items into 更多, lowest priority first.
+                jumpItem(bar)
+                    .visibilityPriority(.high)
+                learnedItem(bar)
+                    .visibilityPriority(.low)
+                packsItem
+                SharedToolbar(state: state)
+            }
+        } else if #available(iOS 26, *) {
+            page.toolbar {
+                bookItem(bar)
+                    .sharedBackgroundVisibility(bar.book.builtin != nil ? .hidden : .automatic)
+                if width == .regular {
+                    passedItem(bar)
+                        .sharedBackgroundVisibility(.hidden)
+                }
+                jumpItem(bar)
+                learnedItem(bar)
+                packsItem
+                SharedToolbar(state: state)
+            }
+        } else {
+            page.toolbar {
+                bookItem(bar)
+                if width == .regular { passedItem(bar) }
+                jumpItem(bar)
+                learnedItem(bar)
+                packsItem
+                SharedToolbarItems(state: state)
+            }
+        }
+    }
+
+    private func bookItem(_ bar: BarInfo) -> some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            if let b = bar.book.builtin {
+                Segments("教程", Book.allCases.map(\.zh), selected: Book.allCases.firstIndex(of: b)) { select(Book.allCases[$0].courseBook) }
+                    .accessibilityIdentifier("course_book")
+            } else {
+                Button("\(bar.book.zh) ▾") { showPacks = true }
+                    .accessibilityIdentifier("course_book")
+            }
+        }
+    }
+
+    private func passedItem(_ bar: BarInfo) -> some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            Text("已过关 \(bar.passed) / \(bar.entries)").font(.subheadline).foregroundStyle(t.secondary).fixedSize().padding(.horizontal, 8)
+        }
+    }
+
+    private func jumpItem(_ bar: BarInfo) -> some ToolbarContent {
+        let groups = bar.groups, inView = bar.inView
+        return ToolbarItem(placement: .topBarTrailing) {
+            Button { jumping = true } label: {
+                // The heading in view; a long one must not push the other items off the bar.
+                Text((inView.map { groups[$0].title } ?? "目录") + " ▾").lineLimit(1).frame(maxWidth: compact ? 110 : 220)
+            }
+            .disabled(groups.isEmpty)
+            .accessibilityLabel("目录")
+            .accessibilityValue(inView.map { groups[$0].title } ?? "")
+            .accessibilityIdentifier("course_jump")
+        }
+    }
+
+    private func learnedItem(_ bar: BarInfo) -> some ToolbarContent {
+        ToolbarItem(placement: .topBarTrailing) {
+            Button("已学到…") { picking = true }
+                .disabled(bar.entries == 0)
+                .accessibilityIdentifier("course_learned")
+        }
+    }
+
+    private var packsItem: some ToolbarContent {
+        ToolbarItem(placement: .topBarTrailing) {
+            Button("教程", systemImage: "ellipsis") { showPacks = true }
+                .accessibilityIdentifier("course_packs")
+        }
+    }
+
     private func criteriaText(_ p: PassCriteria) -> String {
         "过关标准：按速度模式\(p.requireBothHands ? "、双手" : "")、\(p.percent == 100 ? "原速" : "\(p.percent)% 速度")、总分 ≥ \(p.score)"
+    }
+}
+
+// MARK: - Scroll position before iOS 17
+
+/// True before iOS 17, which has no `scrollPosition(id:)`: the list then reports where its items are itself.
+private let legacyScrollPosition: Bool = {
+    if #available(iOS 17, *) { return false } else { return true }
+}()
+
+private let courseScrollSpace = "course_scroll"
+
+/// Where each item with a scroll id sits in the scroll view, before iOS 17.
+private struct ItemFrames: PreferenceKey {
+    static let defaultValue: [String: CGRect] = [:]
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) { value.merge(nextValue()) { $1 } }
+}
+
+private extension View {
+    /// `scrollTargetLayout()` from iOS 17.
+    @ViewBuilder
+    func scrollTargetLayoutCompat() -> some View {
+        if #available(iOS 17, *) { scrollTargetLayout() } else { self }
+    }
+
+    /// Before iOS 17, reports this item's frame so `scrollPositionCompat` can tell which item is at the top. From
+    /// iOS 17 the item is left as it is.
+    @ViewBuilder
+    func reportsScrollPosition(_ id: String) -> some View {
+        if legacyScrollPosition {
+            background(GeometryReader { g in Color.clear.preference(key: ItemFrames.self, value: [id: g.frame(in: .named(courseScrollSpace))]) })
+        } else {
+            self
+        }
+    }
+
+    /// `scrollPosition(id:anchor: .top)` from iOS 17. Before, `id` follows the item crossing the top edge (nil at
+    /// the very top), and the list scrolls back to it when it appears.
+    @ViewBuilder
+    func scrollPositionCompat(id: Binding<String?>, proxy: ScrollViewProxy) -> some View {
+        if #available(iOS 17, *) {
+            scrollPosition(id: id, anchor: .top)
+        } else {
+            modifier(LegacyScrollPosition(id: id, proxy: proxy))
+        }
+    }
+}
+
+/// `scrollPosition(id:)` before iOS 17, from the frames the items report.
+private struct LegacyScrollPosition: ViewModifier {
+    @Binding var id: String?
+    let proxy: ScrollViewProxy
+    /// Until the list is back at the saved item, its first layouts (at the very top) must not overwrite it.
+    @State private var restored = false
+
+    func body(content: Content) -> some View {
+        let id = $id
+        let restored = $restored
+        return content
+            .coordinateSpace(name: courseScrollSpace)
+            .onPreferenceChange(ItemFrames.self) { frames in
+                // Layouts from before the list is back at the saved item say nothing about where the student was.
+                guard restored.wrappedValue else { return }
+                // The first item not yet scrolled past, if it is at the top: not while the card above the list shows.
+                let first = frames.filter { $0.value.maxY > 1 }.min { ($0.value.minY, $0.value.minX) < ($1.value.minY, $1.value.minX) }
+                let top = first.flatMap { $0.value.minY <= 24 ? $0.key : nil }
+                // After this update, not during it.
+                DispatchQueue.main.async {
+                    if id.wrappedValue != top { id.wrappedValue = top }
+                }
+            }
+            .onAppear {
+                let saved = id.wrappedValue
+                restored.wrappedValue = false
+                guard let saved else {
+                    restored.wrappedValue = true
+                    return
+                }
+                // Once the grid has been laid out; a lazy grid may need a second pass to reach a far item.
+                DispatchQueue.main.async {
+                    proxy.scrollTo(saved, anchor: .top)
+                    DispatchQueue.main.async {
+                        proxy.scrollTo(saved, anchor: .top)
+                        restored.wrappedValue = true
+                    }
+                }
+            }
     }
 }
 

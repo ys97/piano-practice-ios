@@ -64,11 +64,11 @@ struct PianoKeyboard: View {
                 let isC = k.midi % 12 == 0
                 if isC || showAll {
                     let label = midiLabel(k.midi, naming, withOctave: isC)
-                    ctx.draw(Text(label).font(.system(size: 11)).foregroundStyle(Color(hex: isC ? "222831" : "555B66")),
+                    ctx.draw(Text(label).font(.system(size: 11)).tinted(Color(hex: isC ? "222831" : "555B66")),
                              at: CGPoint(x: k.left + k.width / 2, y: textBottom), anchor: .bottom)
                 }
                 if let g = glyphs[k.midi] {
-                    ctx.draw(Text(g).font(.system(size: 18, weight: .bold)).foregroundStyle(.white),
+                    ctx.draw(Text(g).font(.system(size: 18, weight: .bold)).tinted(.white),
                              at: CGPoint(x: k.left + k.width / 2, y: blackH + (textBottom - blackH) / 2 - 6))
                 }
             }
@@ -76,7 +76,7 @@ struct PianoKeyboard: View {
                 let fill = marks[k.midi] ?? (sounding.contains(k.midi) ? t.accent : ebony)
                 ctx.fill(Path(roundedRect: CGRect(x: k.left, y: 0, width: k.width, height: blackH), cornerRadius: 4), with: .color(fill))
                 if let g = glyphs[k.midi] {
-                    ctx.draw(Text(g).font(.system(size: 14, weight: .bold)).foregroundStyle(.white),
+                    ctx.draw(Text(g).font(.system(size: 14, weight: .bold)).tinted(.white),
                              at: CGPoint(x: k.left + k.width / 2, y: blackH - 6), anchor: .bottom)
                 }
             }
@@ -241,7 +241,9 @@ private struct TouchSurface: UIViewRepresentable {
 /// where the score needs the room more than the on-screen keys. The keys run to the bottom edge of the
 /// screen, past the home indicator's inset.
 struct Keyboard: View {
-    let state: AppState
+    @ObservedObject var state: AppState
+    // Followed here, not by the page: a key press redraws the keys, not the page around them.
+    @ObservedObject private var input: InputHub
     var low = 36
     var high = 84
     var marks: [Int: Color] = [:]
@@ -249,11 +251,21 @@ struct Keyboard: View {
     var glyphs: [Int: String] = [:]
     @Environment(\.compact) private var compact
 
+    init(state: AppState, low: Int = 36, high: Int = 84, marks: [Int: Color] = [:], height: CGFloat = 132, glyphs: [Int: String] = [:]) {
+        _state = ObservedObject(wrappedValue: state)
+        _input = ObservedObject(wrappedValue: state.input)
+        self.low = low
+        self.high = high
+        self.marks = marks
+        self.height = height
+        self.glyphs = glyphs
+    }
+
     var body: some View {
         if !isKeyboardHidden(compact: compact, midiConnected: state.midi.state.connected != nil) {
             GeometryReader { geo in
                 PianoKeyboard(
-                    low: low, high: high, sounding: state.input.sounding, onDown: state.screenKeyDown, onUp: state.screenKeyUp,
+                    low: low, high: high, sounding: input.sounding, onDown: state.screenKeyDown, onUp: state.screenKeyUp,
                     marks: marks, naming: state.settings.naming, glyphs: glyphs, bottomInset: geo.safeAreaInsets.bottom,
                 )
                 .ignoresSafeArea(.container, edges: .bottom)

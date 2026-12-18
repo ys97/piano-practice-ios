@@ -1,15 +1,22 @@
 import SwiftUI
 
 struct LiveScreen: View {
-    let state: AppState
+    @ObservedObject var state: AppState
+    // The notes sounding and the pedal: this page shows both, so it follows every key.
+    @ObservedObject private var input: InputHub
     // The last few notes or chords, grouped by onset so legato and resting fingers stay separate.
     @State private var onsets = Onsets()
     @Environment(\.tokens) private var t
     @Environment(\.compact) private var compact
 
+    init(state: AppState) {
+        _state = ObservedObject(wrappedValue: state)
+        _input = ObservedObject(wrappedValue: state.input)
+    }
+
     var body: some View {
         let s = state.settings
-        let sounding = state.input.sounding
+        let sounding = input.sounding
         let shown = onsets.latest
         let live = !shown.isDisjoint(with: sounding)
         let notes = shown.sorted().map { SpelledNote.fromMidi($0, preferFlat: s.preferFlat) }
@@ -44,22 +51,39 @@ struct LiveScreen: View {
             Keyboard(state: state)
         }
         .onInput(state.input) { onsets = onsets.on($0) }
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                // Lit while the sustain pedal is down; a filled dot, not just a colour change.
-                let pedal = state.input.pedal
-                Text(pedal ? "● 延音踏板" : "○ 延音踏板")
-                    .font(.headline)
-                    .foregroundStyle(pedal ? t.accent : t.tertiary)
-                    .fixedSize()
-                    .padding(.horizontal, 8)
-                    .accessibilityLabel("延音踏板")
-                    .accessibilityValue(pedal ? "踩下" : "松开")
-                    .accessibilityIdentifier("live_pedal")
+        .apply { withToolbar($0) }
+    }
+
+    // The bar, by the system's version: the items are the same; iOS 26 adds how the bar treats them.
+    @ViewBuilder
+    private func withToolbar(_ page: some View) -> some View {
+        if #available(iOS 26, *) {
+            page.toolbar {
+                pedalItem
+                    // A status, not a button: no glass under it.
+                    .sharedBackgroundVisibility(.hidden)
+                SharedToolbar(state: state)
             }
-            // A status, not a button: no glass under it.
-            .sharedBackgroundVisibility(.hidden)
-            SharedToolbar(state: state)
+        } else {
+            page.toolbar {
+                pedalItem
+                SharedToolbarItems(state: state)
+            }
+        }
+    }
+
+    private var pedalItem: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            // Lit while the sustain pedal is down; a filled dot, not just a colour change.
+            let pedal = input.pedal
+            Text(pedal ? "● 延音踏板" : "○ 延音踏板")
+                .font(.headline)
+                .foregroundStyle(pedal ? t.accent : t.tertiary)
+                .fixedSize()
+                .padding(.horizontal, 8)
+                .accessibilityLabel("延音踏板")
+                .accessibilityValue(pedal ? "踩下" : "松开")
+                .accessibilityIdentifier("live_pedal")
         }
     }
 }

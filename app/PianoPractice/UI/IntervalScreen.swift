@@ -1,20 +1,19 @@
 import SwiftUI
 
 @MainActor
-@Observable
-final class IntervalModel {
+final class IntervalModel: ObservableObject {
     private let prefs = TestMode.defaults("interval_prefs")
-    private(set) var mode: IntervalMode
-    private(set) var enabled: Set<Interval>
-    private(set) var directions: Set<IntervalDirection>
-    private(set) var harmonic: Bool
-    private(set) var quiz: IntervalQuiz
-    private(set) var version = 0
-    var feedback: String?
-    var good = false
-    var wrongKey: Int?
-    var solved: IntervalQuestion?
-    @ObservationIgnored var play: ([Int], Double, Double) -> Void = { _, _, _ in }
+    @Published private(set) var mode: IntervalMode
+    @Published private(set) var enabled: Set<Interval>
+    @Published private(set) var directions: Set<IntervalDirection>
+    @Published private(set) var harmonic: Bool
+    @Published private(set) var quiz: IntervalQuiz
+    @Published private(set) var version = 0
+    @Published var feedback: String?
+    @Published var good = false
+    @Published var wrongKey: Int?
+    @Published var solved: IntervalQuestion?
+    var play: ([Int], Double, Double) -> Void = { _, _, _ in }
 
     init() {
         let p = prefs
@@ -98,8 +97,8 @@ final class IntervalModel {
 }
 
 struct IntervalScreen: View {
-    let state: AppState
-    let model: IntervalModel
+    @ObservedObject var state: AppState
+    @ObservedObject var model: IntervalModel
     @State private var showOptions = false
     @Environment(\.tokens) private var t
     @Environment(\.compact) private var compact
@@ -175,30 +174,7 @@ struct IntervalScreen: View {
         .onInput(state.input) { e in
             if case let .noteOn(midi, _, _, _) = e { model.onResult(model.quiz.onNote(midi), state.settings) }
         }
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                BarPicker("练习方式", IntervalMode.allCases.map(\.zh), selected: IntervalMode.allCases.firstIndex(of: m.mode)) { m.setMode(IntervalMode.allCases[$0]) }
-                    .accessibilityIdentifier("interval_mode")
-            }
-            .visibilityPriority(.high)
-            // On a bar too narrow for everything, the system moves items into 更多, lowest priority first.
-            ToolbarItem(placement: .topBarTrailing) {
-                BarButton(m.mode == .ear ? "重播" : "听一听", systemImage: "speaker.wave.2") { m.playQuestion() }
-                    .accessibilityIdentifier("interval_listen")
-            }
-            .visibilityPriority(.low)
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { m.next() } label: { MainActionLabel("下一题") }
-                    .buttonStyle(.glassProminent)
-                    .accessibilityIdentifier("interval_next")
-            }
-            .visibilityPriority(.high)
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("音程选项", systemImage: "ellipsis") { showOptions = true }
-                    .accessibilityIdentifier("interval_options")
-            }
-            SharedToolbar(state: state)
-        }
+        .apply { withToolbar($0) }
         .sheet(isPresented: $showOptions) {
             SheetForm(title: "音程选项") {
                 Section("方向") {
@@ -213,6 +189,72 @@ struct IntervalScreen: View {
                     }
                 }
             }
+        }
+    }
+
+    // The bar, by the system's version: the items are the same; iOS 26 and 27 add how the bar treats them.
+    @ViewBuilder
+    private func withToolbar(_ page: some View) -> some View {
+        if #available(iOS 27, *) {
+            page.toolbar {
+                modeItem
+                    .visibilityPriority(.high)
+                // On a bar too narrow for everything, the system moves items into 更多, lowest priority first.
+                listenItem
+                    .visibilityPriority(.low)
+                nextItem
+                    .visibilityPriority(.high)
+                optionsItem
+                SharedToolbar(state: state)
+            }
+        } else if #available(iOS 26, *) {
+            page.toolbar {
+                modeItem
+                listenItem
+                nextItem
+                optionsItem
+                SharedToolbar(state: state)
+            }
+        } else {
+            page.toolbar {
+                modeItem
+                listenItem
+                nextItem
+                optionsItem
+                SharedToolbarItems(state: state)
+            }
+        }
+    }
+
+    private var modeItem: some ToolbarContent {
+        let m = model
+        return ToolbarItem(placement: .topBarLeading) {
+            BarPicker("练习方式", IntervalMode.allCases.map(\.zh), selected: IntervalMode.allCases.firstIndex(of: m.mode)) { m.setMode(IntervalMode.allCases[$0]) }
+                .accessibilityIdentifier("interval_mode")
+        }
+    }
+
+    private var listenItem: some ToolbarContent {
+        let m = model
+        return ToolbarItem(placement: .topBarTrailing) {
+            BarButton(m.mode == .ear ? "重播" : "听一听", systemImage: "speaker.wave.2") { m.playQuestion() }
+                .accessibilityIdentifier("interval_listen")
+        }
+    }
+
+    private var nextItem: some ToolbarContent {
+        let m = model
+        return ToolbarItem(placement: .topBarTrailing) {
+            Button { m.next() } label: { MainActionLabel("下一题") }
+                .glassProminentButtonStyle()
+                .accessibilityIdentifier("interval_next")
+        }
+    }
+
+    private var optionsItem: some ToolbarContent {
+        ToolbarItem(placement: .topBarTrailing) {
+            Button("音程选项", systemImage: "ellipsis") { showOptions = true }
+                .accessibilityIdentifier("interval_options")
         }
     }
 }

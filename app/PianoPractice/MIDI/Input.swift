@@ -1,5 +1,5 @@
+import Combine
 import Foundation
-import Observation
 
 enum InputSource: Sendable { case midi, screen }
 
@@ -18,12 +18,11 @@ enum InputEvent: Sendable, Equatable {
 /// Merges MIDI and on-screen keys into one stream and tracks what sounds. Screens subscribe
 /// while visible; events arrive on the main actor.
 @MainActor
-@Observable
-final class InputHub {
-    private(set) var sounding: Set<Int> = []
-    private(set) var pedal = false
-    @ObservationIgnored private var held = HeldNotes()
-    @ObservationIgnored private var listeners: [UUID: (InputEvent) -> Void] = [:]
+final class InputHub: ObservableObject {
+    @Published private(set) var sounding: Set<Int> = []
+    @Published private(set) var pedal = false
+    private var held = HeldNotes()
+    private var listeners: [UUID: (InputEvent) -> Void] = [:]
 
     func emit(_ e: InputEvent) {
         switch e {

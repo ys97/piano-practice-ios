@@ -1,7 +1,6 @@
+import Combine
 import CoreMIDI
 import Foundation
-import Observation
-import Synchronization
 import os
 
 private let midiLog = Logger(subsystem: "com.nimrc.piano", category: "MIDI")
@@ -81,7 +80,7 @@ struct MidiInput {
 
 /// `MidiInput` shared with CoreMIDI's receive thread.
 final class LockedInput: Sendable {
-    private let state = Mutex(MidiInput())
+    private let state = Locked(MidiInput())
     func feed(words: some Sequence<UInt32>, _ out: (MidiMessage) -> Void) {
         state.withLock { $0.feed(words: words, out) }
     }
@@ -93,18 +92,17 @@ final class LockedInput: Sendable {
 /// Finds MIDI keyboards through CoreMIDI, connects to one automatically, and reconnects when
 /// one is plugged back in. Class-compliant USB keyboards need no driver or permission prompt.
 @MainActor
-@Observable
-final class MidiController {
-    private(set) var state = MidiState()
+final class MidiController: ObservableObject {
+    @Published private(set) var state = MidiState()
 
-    @ObservationIgnored nonisolated private let onMessage: @Sendable (MidiMessage, Int64) -> Void
-    @ObservationIgnored private var client = MIDIClientRef()
-    @ObservationIgnored private var inPort = MIDIPortRef()
-    @ObservationIgnored private var outPort = MIDIPortRef()
-    @ObservationIgnored private var sources: [MIDIEndpointRef] = []
-    @ObservationIgnored private var destination: MIDIEndpointRef?
-    @ObservationIgnored private var started = false
-    @ObservationIgnored nonisolated private let input = LockedInput()
+    nonisolated private let onMessage: @Sendable (MidiMessage, Int64) -> Void
+    private var client = MIDIClientRef()
+    private var inPort = MIDIPortRef()
+    private var outPort = MIDIPortRef()
+    private var sources: [MIDIEndpointRef] = []
+    private var destination: MIDIEndpointRef?
+    private var started = false
+    nonisolated private let input = LockedInput()
 
     init(onMessage: @escaping @Sendable (MidiMessage, Int64) -> Void) {
         self.onMessage = onMessage
