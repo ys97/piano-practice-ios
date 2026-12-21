@@ -5,22 +5,33 @@ import Foundation
 /// every two or three semitones, decoded once into 16-bit PCM. The notes in between are the
 /// nearest recording played faster or slower.
 final class PianoSamples: Sendable {
-    final class Zone: Sendable {
+    /// `@unchecked Sendable`: every property is immutable, and `pcm`'s memory is written once, in `init`.
+    final class Zone: @unchecked Sendable {
         let root: Int
         let cents: Int
         let lo: Int
         let hi: Int
-        let pcm: [Int16]
+        /// 16-bit mono PCM in memory of the zone's own, which never moves or changes while the zone lives, so the
+        /// audio render thread reads it through a plain pointer: no reference counting, no copy-on-write checks.
+        let pcm: UnsafeBufferPointer<Int16>
         let rate: Int
+        private let storage: UnsafeMutablePointer<Int16>
 
         init(root: Int, cents: Int, lo: Int, hi: Int, pcm: [Int16], rate: Int) {
             self.root = root
             self.cents = cents
             self.lo = lo
             self.hi = hi
-            self.pcm = pcm
             self.rate = rate
+            let memory = UnsafeMutablePointer<Int16>.allocate(capacity: max(1, pcm.count))
+            pcm.withUnsafeBufferPointer { src in
+                if let base = src.baseAddress { memory.initialize(from: base, count: src.count) }
+            }
+            storage = memory
+            self.pcm = UnsafeBufferPointer(start: memory, count: pcm.count)
         }
+
+        deinit { storage.deallocate() }
     }
 
     /// `velocity` is the layer's centre on 0...1, the point the crossfade treats it as recorded at.
