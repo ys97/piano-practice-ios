@@ -22,7 +22,7 @@ final class ScoreModel: ObservableObject {
     @Published var loopOn = false {
         didSet {
             if !loopOn { rangeStart = nil }
-            if loopOn != oldValue { rebuild() }
+            if loopOn != oldValue && !swappingScore { rebuild() }
         }
     }
     @Published private(set) var loopLo = 0
@@ -53,6 +53,10 @@ final class ScoreModel: ObservableObject {
     private var jumpMeasure: Int?
     /// The first measure tapped for a loop; the next tap on another measure sets the range.
     private var rangeStart: Int?
+    /// Set while `setLoaded` swaps the score, so resetting `loopOn` does not rebuild mid-swap.
+    private var swappingScore = false
+    /// A cancelled loop leaves the cursor where it is and keeps the pass's marks.
+    private var keepMarksNextRebuild = false
     private var scorer: PassScorer?
     private var recorder: Recorder?
     private var holdChecker: HoldChecker?
@@ -95,10 +99,31 @@ final class ScoreModel: ObservableObject {
 
     func setLoop(_ lo: Int, _ hi: Int) {
         rangeStart = lo
+        jumpMeasure = nil
         guard (lo, hi) != (loopLo, loopHi) else { return }
         loopLo = lo
         loopHi = hi
         if loopOn { rebuild() }
+    }
+
+    /// The loop switch, from the options sheet or the pill. Turning it off leaves the cursor
+    /// where it is: cancelling a selection is not a fresh start of the piece.
+    func setLoopOn(_ on: Bool) {
+        if on {
+            loopOn = true
+        } else if loopOn {
+            let at = followMode == .wait ? (measureNow ?? loopLo) : loopLo
+            cancelLoop(leaveAt: at)
+        }
+    }
+
+    /// Ends the loop with the cursor on `measure`, keeping the marks already painted.
+    private func cancelLoop(leaveAt measure: Int) {
+        guard loopOn else { return }
+        rangeStart = nil
+        jumpMeasure = min(max(0, measure), max(0, measures - 1))
+        keepMarksNextRebuild = true
+        loopOn = false
     }
 
     private func label(_ m: Int) -> String { midiLabel(m, state.settings.naming, preferFlat: state.settings.preferFlat) }
@@ -173,10 +198,15 @@ final class ScoreModel: ObservableObject {
         if let h = piece?.hand { l.score = l.score.withStudentHand(h) }
         loaded = l
         error = nil
+        // The loop belongs to the piece that was open; the next one starts without one.
+        swappingScore = true
+        loopOn = false
+        swappingScore = false
         loopLo = 0
         loopHi = min(3, l.score.measureCount - 1)
         jumpMeasure = nil
         rangeStart = nil
+        keepMarksNextRebuild = false
         loadRobot()
         rebuild()
     }
@@ -210,11 +240,14 @@ final class ScoreModel: ObservableObject {
     /// A fresh pass: what Android rebuilds whenever the score, hands, loop, mode or restart changes.
     func rebuild() {
         let l = loaded
+        // A jump is for this rebuild only; later rebuilds go back to the range start.
+        let jm = jumpMeasure
+        jumpMeasure = nil
         follower = l.map { l in
             let wf = WaitFollower(l.score, hands, loop: loop)
-            if let jm = jumpMeasure, followMode == .wait, loop.map({ $0.contains(jm) }) ?? true {
+            if let jump = jm, loop.map({ $0.contains(jump) }) ?? true {
                 var guardCount = 0
-                while !wf.finished, l.score.steps[wf.position].measure < jm, guardCount < l.score.steps.count {
+                while !wf.finished, l.score.steps[wf.position].measure < jump, guardCount < l.score.steps.count {
                     guardCount += 1
                     let prev = wf.position
                     _ = wf.skip()
@@ -226,7 +259,11 @@ final class ScoreModel: ObservableObject {
         setActivity(.idle)
         tempo = nil
         elastic = nil
-        web.clearMarks()
+        if keepMarksNextRebuild {
+            keepMarksNextRebuild = false
+        } else {
+            web.clearMarks()
+        }
         wrongKey = nil
         newWaitPass()
         guard let f = follower else {
@@ -361,6 +398,7 @@ final class ScoreModel: ObservableObject {
             return
         }
         nextStatus = "练难点：最近几遍第 \(m + 1) 小节错得最多，已设成循环"
+        jumpMeasure = nil
         loopLo = m
         loopHi = m
         rangeStart = m
@@ -369,15 +407,15 @@ final class ScoreModel: ObservableObject {
 
     // MARK: - Measure taps
 
-    /// Tap a measure: the first tap picks the start, the second one sets the other end of the range.
-    /// Tapping any measure while a range is set clears it; tapping the start again cancels a single loop.
+    /// Tap a measure: the first tap picks the start, the second one loops the span between them.
+    /// Any tap once a range is set clears it and leaves the cursor on the tapped measure, with
+    /// the marks kept: cancelling a selection is not a restart of the piece.
     private func measureTap(_ raw: Int) {
-        guard !busy, loaded != nil, measures > 1 else { return }
+        guard loaded != nil, measures > 1, activity != .demo, activity != .replay else { return }
         let m = min(max(0, measures - 1), max(0, raw))
         if loopOn && loopLo < loopHi {
             nextStatus = "已取消循环"
-            rangeStart = nil
-            loopOn = false
+            cancelLoop(leaveAt: m)
             return
         }
         if let a = rangeStart ?? (loopOn ? loopLo : nil) {
@@ -385,23 +423,22 @@ final class ScoreModel: ObservableObject {
                 rangeStart = nil
                 if loopOn {
                     nextStatus = "已取消小节循环"
-                    loopOn = false
+                    cancelLoop(leaveAt: m)
                 } else {
-                    nextStatus = "已取消选择"
+                    status = "已取消选择"
                 }
                 return
             }
             let lo = min(a, m), hi = max(a, m)
             nextStatus = "循环第 \(lo + 1)–\(hi + 1) 小节"
-            jumpMeasure = nil
-            rangeStart = a
+            rangeStart = lo
             setLoop(lo, hi)
             if !loopOn { loopOn = true }
             return
         }
         rangeStart = m
         if followMode == .wait {
-            nextStatus = "已跳到第 \(m + 1) 小节"
+            nextStatus = "已跳到第 \(m + 1) 小节（再点一节设为循环）"
             jumpMeasure = m
             rebuild()
         } else {
@@ -414,6 +451,7 @@ final class ScoreModel: ObservableObject {
 
     func pickMeasure(_ m: Int) {
         guard !busy else { return }
+        jumpMeasure = nil
         loopLo = m
         loopHi = m
         rangeStart = m
@@ -827,7 +865,7 @@ struct ScoreScreen: View {
                     .accessibilityIdentifier("score_progress")
             }
             if m.loopOn && m.measures > 1 {
-                SoftButton("循环 \(m.loopLo + 1)–\(m.loopHi + 1) ×", enabled: !m.busy) { m.loopOn = false }
+                SoftButton("循环 \(m.loopLo + 1)–\(m.loopHi + 1) ×", enabled: m.activity != .demo && m.activity != .replay) { m.setLoopOn(false) }
                     .accessibilityIdentifier("loop_pill")
             }
             if let c = nextCourse, !m.busy {
@@ -1042,14 +1080,14 @@ struct ScoreScreen: View {
                 }
             }
             Section("段落") {
-                Toggle(isOn: Binding(get: { m.loopOn }, set: { m.loopOn = $0 })) {
+                Toggle(isOn: Binding(get: { m.loopOn }, set: { m.setLoopOn($0) })) {
                     RowLabel("循环小节", summary: m.loopOn && m.measures > 1 ? "第 \(m.loopLo + 1) – \(m.loopHi + 1) 小节" : nil)
                 }
-                .disabled(m.measures <= 1 || m.busy)
+                .disabled(m.measures <= 1 || m.activity == .demo || m.activity == .replay)
                 if m.loopOn && m.measures > 1 {
                     VStack(alignment: .leading) {
                         Text("拖动选择要循环的小节").font(size: 14).foregroundStyle(.secondary)
-                        RangeSlider(lower: Double(m.loopLo), upper: Double(m.loopHi), bounds: 0...Double(m.measures - 1), enabled: !m.busy) { lo, hi in
+                        RangeSlider(lower: Double(m.loopLo), upper: Double(m.loopHi), bounds: 0...Double(m.measures - 1), enabled: m.activity != .demo && m.activity != .replay) { lo, hi in
                             m.setLoop(Int(lo.rounded()), Int(hi.rounded()))
                         }
                     }

@@ -176,7 +176,9 @@ function ensureCursorVisible() {
   if (!vh) return;
   if (r.bottom > vh * 0.62 || r.top < 24) {
     const targetY = Math.max(0, window.scrollY + r.top - vh * 0.28);
-    window.scrollTo({ top: targetY, behavior: "smooth" });
+    // Jump rather than glide: while a smooth scroll is still running the page moves under
+    // the next finger, so that tap is seen as a drag and dropped by the pointer handlers.
+    window.scrollTo(0, targetY);
   }
 }
 
