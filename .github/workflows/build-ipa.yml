@@ -4,6 +4,8 @@ name: Build IPA
 # 不改 main，也不触发仓库自带的 ci.yml（ci 只跑测试）。
 on:
   workflow_dispatch:
+  push:
+    branches: [ys97/ipa]
 
 permissions:
   contents: read
