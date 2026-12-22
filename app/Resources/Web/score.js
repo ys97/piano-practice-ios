@@ -294,65 +294,58 @@ function setTheme(t) {
   if (osmd.Sheet) rerender();
 }
 
+// OSMD already puts the measure index on every rendered SVG group:
+//   g.vf-measure#osmd-m<measure>-<staff>   (notes, stems, barlines)
+//   g.osmd-staffline#osmd-staffline<staff>-<measure>  (staff lines)
+//   g.osmd-measure-number  (the printed number above the staff)
+// Reading the element under the finger is exact; the old geometry estimate
+// (10 * zoom, page origins, 28/36px cutoffs) missed printed numbers and taps
+// next to them, so a tap on "3" was dropped or landed on measure 2.
 function measureAtPoint(clientX, clientY) {
-  if (!osmd || !osmd.GraphicSheet) return -1;
-  const ml = osmd.GraphicSheet.MeasureList;
-  const container = document.getElementById("osmd");
-  if (ml && container) {
-    const scale = 10 * (osmd.zoom || 1.0);
-    const cRect = container.getBoundingClientRect();
-    let best = -1;
-    let bestDist = Infinity;
-    for (let m = 0; m < ml.length; m++) {
-      const staves = ml[m];
-      if (!staves || !staves.length) continue;
-      let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
-      for (const gm of staves) {
-        if (!gm || !gm.PositionAndShape) continue;
-        if (gm.ParentStaff && gm.ParentStaff.isVisible && !gm.ParentStaff.isVisible()) continue;
-        const ps = gm.PositionAndShape;
-        const abs = ps.AbsolutePosition;
-        if (!abs) continue;
-        const pageNum = gm.ParentMusicSystem && gm.ParentMusicSystem.Parent && gm.ParentMusicSystem.Parent.PageNumber;
-        const pageEl = pageNum ? document.getElementById("osmdCanvasPage" + pageNum) : null;
-        const origin = pageEl ? pageEl.getBoundingClientRect() : cRect;
-        const l = origin.left + (abs.x + (ps.BorderLeft || 0)) * scale;
-        const r = origin.left + (abs.x + (ps.BorderRight || 0)) * scale;
-        const t = origin.top + (abs.y + (ps.BorderTop || 0)) * scale;
-        const b = origin.top + (abs.y + (ps.BorderBottom || 0)) * scale;
-        if (l < left) left = l;
-        if (r > right) right = r;
-        if (t < top) top = t;
-        if (b > bottom) bottom = b;
-      }
-      if (!Number.isFinite(left)) continue;
-      if (clientX >= left && clientX <= right && clientY >= top - 12 && clientY <= bottom + 12) return m;
-      const dx = clientX < left ? left - clientX : clientX > right ? clientX - right : 0;
-      const dy = clientY < top ? top - clientY : clientY > bottom ? clientY - bottom : 0;
-      const d = Math.hypot(dx, dy);
-      if (d < bestDist) {
-        bestDist = d;
-        best = m;
-      }
+  let el = document.elementFromPoint(clientX, clientY);
+  while (el && el.tagName) {
+    const cls = el.getAttribute && el.getAttribute("class") || "";
+    const id = el.getAttribute && el.getAttribute("id") || "";
+    if (cls.includes("osmd-measure-number")) {
+      const n = parseInt((el.textContent || "").replace(/[^0-9]/g, ""), 10);
+      if (Number.isFinite(n)) return n - 1;
     }
-    if (best >= 0 && bestDist <= 28) return best;
+    let hit = /^osmd-m(\d+)-/.exec(id);
+    if (hit) return Number(hit[1]);
+    hit = /^osmd-staffline\d+-(\d+)$/.exec(id);
+    if (hit) return Number(hit[1]);
+    el = el.parentElement;
   }
+  // Tap in the white space between staves: closest rendered measure box.
+  let best = -1;
+  let bestDist = Infinity;
+  for (const g of document.querySelectorAll('g.vf-measure[id^="osmd-m"]')) {
+    const hit = /^osmd-m(\d+)-/.exec(g.getAttribute("id") || "");
+    if (!hit) continue;
+    const m = Number(hit[1]);
+    const r = g.getBoundingClientRect();
+    if (r.width === 0 || r.height === 0) continue;
+    if (clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom) return m;
+    const dx = clientX < r.left ? r.left - clientX : clientX > r.right ? clientX - r.right : 0;
+    const dy = clientY < r.top ? r.top - clientY : clientY > r.bottom ? clientY - r.bottom : 0;
+    const d = Math.hypot(dx, dy);
+    if (d < bestDist) { bestDist = d; best = m; }
+  }
+  if (bestDist <= 60) return best;
+  // Last resort: a graphical note (e.g. a ledger line outside the measure box).
   let gnBest = -1;
   let gnDist = Infinity;
   for (let i = 0; i < gnotes.length; i++) {
     const m = stepMeasures[i];
     if (m == null) continue;
     for (const g of gnotes[i] || []) {
-      const el = g.getSVGGElement && g.getSVGGElement();
-      if (!el) continue;
-      const r = el.getBoundingClientRect();
+      const e = g.getSVGGElement && g.getSVGGElement();
+      if (!e) continue;
+      const r = e.getBoundingClientRect();
       const dx = clientX < r.left ? r.left - clientX : clientX > r.right ? clientX - r.right : 0;
       const dy = clientY < r.top ? r.top - clientY : clientY > r.bottom ? clientY - r.bottom : 0;
       const d = Math.hypot(dx, dy);
-      if (d < gnDist) {
-        gnDist = d;
-        gnBest = m;
-      }
+      if (d < gnDist) { gnDist = d; gnBest = m; }
     }
   }
   return gnDist <= 36 ? gnBest : -1;
