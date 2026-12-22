@@ -19,12 +19,18 @@ final class ScoreModel: ObservableObject {
     @Published var error: String?
     @Published private(set) var pieceKey: String?
     @Published var handsChoice = HandSelection.both { didSet { rebuild() } }
-    @Published var loopOn = false { didSet { if loopOn != oldValue { rebuild() } } }
+    @Published var loopOn = false {
+        didSet {
+            if !loopOn { rangeStart = nil }
+            if loopOn != oldValue { rebuild() }
+        }
+    }
     @Published private(set) var loopLo = 0
     @Published private(set) var loopHi = 0
     @Published var followMode = FollowMode.wait {
         didSet {
             jumpMeasure = nil
+            rangeStart = nil
             rebuild()
         }
     }
@@ -45,6 +51,8 @@ final class ScoreModel: ObservableObject {
     private(set) var follower: WaitFollower?
     private var nextStatus: String?
     private var jumpMeasure: Int?
+    /// The first measure tapped for a loop; the next tap on another measure sets the range.
+    private var rangeStart: Int?
     private var scorer: PassScorer?
     private var recorder: Recorder?
     private var holdChecker: HoldChecker?
@@ -86,6 +94,7 @@ final class ScoreModel: ObservableObject {
     }
 
     func setLoop(_ lo: Int, _ hi: Int) {
+        rangeStart = lo
         guard (lo, hi) != (loopLo, loopHi) else { return }
         loopLo = lo
         loopHi = hi
@@ -101,7 +110,6 @@ final class ScoreModel: ObservableObject {
     func attach(_ t: Tokens) {
         listenForLoad(onScreen: true)
         web.onMeasureTap = { [weak self] in self?.measureTap($0) }
-        web.onMeasureLongPress = { [weak self] in self?.measureLongPress($0) }
         theme(t)
         web.setZoom(Double(state.settings.scoreZoom) / 100)
         if state.piece == nil { state.setPiece(state.loadSavedPiece() ?? state.builtIns.first.flatMap(state.builtInPiece)!) }
@@ -115,7 +123,6 @@ final class ScoreModel: ObservableObject {
         robot = nil
         listenForLoad(onScreen: false)
         web.onMeasureTap = { _ in }
-        web.onMeasureLongPress = { _ in }
     }
 
     /// Where the page's load results go. A score can finish loading after the page has gone: its result must
@@ -169,6 +176,7 @@ final class ScoreModel: ObservableObject {
         loopLo = 0
         loopHi = min(3, l.score.measureCount - 1)
         jumpMeasure = nil
+        rangeStart = nil
         loadRobot()
         rebuild()
     }
@@ -355,45 +363,52 @@ final class ScoreModel: ObservableObject {
         nextStatus = "练难点：最近几遍第 \(m + 1) 小节错得最多，已设成循环"
         loopLo = m
         loopHi = m
+        rangeStart = m
         if loopOn { rebuild() } else { loopOn = true }
     }
 
     // MARK: - Measure taps
 
+    /// Tap a measure: the first tap picks the start, the second one sets the other end of the range.
+    /// Tapping any measure while a range is set clears it; tapping the start again cancels a single loop.
     private func measureTap(_ raw: Int) {
-        guard !busy, loaded != nil else { return }
+        guard !busy, loaded != nil, measures > 1 else { return }
         let m = min(max(0, measures - 1), max(0, raw))
+        if loopOn && loopLo < loopHi {
+            nextStatus = "已取消循环"
+            rangeStart = nil
+            loopOn = false
+            return
+        }
+        if let a = rangeStart ?? (loopOn ? loopLo : nil) {
+            if a == m {
+                rangeStart = nil
+                if loopOn {
+                    nextStatus = "已取消小节循环"
+                    loopOn = false
+                } else {
+                    nextStatus = "已取消选择"
+                }
+                return
+            }
+            let lo = min(a, m), hi = max(a, m)
+            nextStatus = "循环第 \(lo + 1)–\(hi + 1) 小节"
+            jumpMeasure = nil
+            rangeStart = a
+            setLoop(lo, hi)
+            if !loopOn { loopOn = true }
+            return
+        }
+        rangeStart = m
         if followMode == .wait {
             nextStatus = "已跳到第 \(m + 1) 小节"
             jumpMeasure = m
-            if loopOn && !(loopLo...loopHi).contains(m) { loopOn = false }
             rebuild()
-        } else if measures > 1 {
-            if loopOn && (loopLo, loopHi) == (m, m) {
-                nextStatus = "已取消小节循环"
-                loopOn = false
-            } else {
-                nextStatus = "已设为第 \(m + 1) 小节循环"
-                loopLo = m
-                loopHi = m
-                if loopOn { rebuild() } else { loopOn = true }
-            }
-        }
-    }
-
-    private func measureLongPress(_ raw: Int) {
-        guard !busy, loaded != nil, measures > 1 else { return }
-        let m = min(measures - 1, max(0, raw))
-        jumpMeasure = nil
-        if !loopOn {
-            nextStatus = "已循环第 \(m + 1) 小节（长按其他小节可扩展范围）"
+        } else {
+            nextStatus = "已设为第 \(m + 1) 小节循环"
             loopLo = m
             loopHi = m
-            loopOn = true
-        } else {
-            let lo = min(loopLo, m), hi = max(loopHi, m)
-            nextStatus = "循环范围：第 \(lo + 1)–\(hi + 1) 小节"
-            setLoop(lo, hi)
+            if loopOn { rebuild() } else { loopOn = true }
         }
     }
 
@@ -401,6 +416,7 @@ final class ScoreModel: ObservableObject {
         guard !busy else { return }
         loopLo = m
         loopHi = m
+        rangeStart = m
         if loopOn { rebuild() } else { loopOn = true }
     }
 
