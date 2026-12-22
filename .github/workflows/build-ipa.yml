@@ -108,7 +108,7 @@ jobs:
           PCM=$(find "$BAPP" -name "*.m4a" | wc -l | tr -d ' ')
           GLB=$(find "$BAPP" -name "*.glb" | wc -l | tr -d ' ')
           CAR=$(find "$BAPP" -maxdepth 1 -name "Assets.car" | wc -l | tr -d ' ')
-          ICONNAME=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconName' "$BAPP/Info.plist" 2>/dev/null || echo "")
+          ICONNAME=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconName' "$BAPP/Info.plist" 2>/dev/null || /usr/libexec/PlistBuddy -c 'Print :CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName' "$BAPP/Info.plist" 2>/dev/null || echo "")
           echo "musicxml=$SC m4a=$PCM glb=$GLB Assets.car=$CAR CFBundleIconName=$ICONNAME"
           if [ "$SC" -lt 200 ] || [ "$PCM" -lt 60 ] || [ "$GLB" -lt 1 ]; then
             echo "::error::resources missing inside app bundle"; exit 1
