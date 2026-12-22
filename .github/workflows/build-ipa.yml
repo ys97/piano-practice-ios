@@ -1,0 +1,215 @@
+name: Build IPA
+
+# 只在本分支手动触发：把 app/ 打成未签名（ad-hoc）IPA，方便 TrollStore 安装与回归。
+# 不改 main，也不触发仓库自带的 ci.yml（ci 只跑测试）。
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  APP_VERSION: "0.6.11"
+  BUILD_NUMBER: "29"
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode 27.2
+        run: |
+          set -e
+          ls -d /Applications/Xcode_*.app || true
+          if [ -d /Applications/Xcode_27.2.app ]; then
+            XC=/Applications/Xcode_27.2.app
+          else
+            XC=$(ls -d /Applications/Xcode_*.app 2>/dev/null | grep -viE "beta|Release.Candidate" | sort -V | tail -1)
+          fi
+          [ -n "$XC" ] || { echo "no Xcode found"; exit 1; }
+          echo "Using Xcode at $XC"
+          sudo xcode-select -s "$XC/Contents/Developer"
+          xcodebuild -version
+          swift --version || true
+
+      - name: Install XcodeGen
+        run: |
+          XG_URL="https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/xcodegen.zip" "$XG_URL"
+          rm -rf "$RUNNER_TEMP/xcodegen" && mkdir -p "$RUNNER_TEMP/xcodegen"
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/xcodegen"
+          BIN=$(dirname "$(find "$RUNNER_TEMP/xcodegen" -type f -name xcodegen | head -1)")
+          chmod +x "$BIN/xcodegen"
+          echo "$BIN" >> "$GITHUB_PATH"
+          "$BIN/xcodegen" --version
+
+      - name: Generate Xcode project
+        run: |
+          cd app
+          xcodegen generate
+
+      - name: Build unsigned (device)
+        run: |
+          set +e
+          cd app
+          xcodebuild -project PianoPractice.xcodeproj -scheme PianoPractice \
+            -configuration Release -destination "generic/platform=iOS" \
+            -derivedDataPath "$GITHUB_WORKSPACE/app/build" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            MARKETING_VERSION="$APP_VERSION" CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            build > "$GITHUB_WORKSPACE/xcb.log" 2>&1
+          RC=$?
+          set -e
+          echo "xcodebuild rc=$RC"
+          tail -3 "$GITHUB_WORKSPACE/xcb.log"
+          if [ "$RC" -ne 0 ]; then
+            python3 - <<'PY'
+import urllib.parse
+lines = open("xcb.log", encoding="utf-8", errors="ignore").read().splitlines()
+out = [l for l in lines if "error:" in l.lower()][:25] or lines[-20:]
+print("::error::" + urllib.parse.quote("\n".join(out)[:6000]))
+PY
+            exit "$RC"
+          fi
+
+      - name: Package IPA (ad-hoc signed)
+        run: |
+          set -e
+          APP=$(find app/build/Build/Products -maxdepth 3 -name "PianoPractice.app" -type d | head -1)
+          echo "APP=$APP"
+          [ -n "$APP" ] || { echo "app bundle not found"; exit 1; }
+          rm -rf Payload && mkdir -p Payload
+          cp -R "$APP" Payload/
+          BAPP="Payload/PianoPractice.app"
+          chmod -R u+w "$BAPP"
+          # 除主程序外统一 644：actool 生成的图标/资源带可执行位会被 codesign 当成嵌套代码
+          find "$BAPP" -type f ! -path "$BAPP/PianoPractice" -exec chmod 644 {} +
+          xattr -cr "$BAPP" 2>/dev/null || true
+          echo "=== ad-hoc signing ==="
+          find "$BAPP/Frameworks" -maxdepth 2 -name "*.dylib" -type f 2>/dev/null | while read -r f; do
+            echo "sign dylib $f"; codesign --force --sign - --timestamp=none "$f"
+          done
+          find "$BAPP/Frameworks" -maxdepth 1 -name "*.framework" -type d 2>/dev/null | while read -r fw; do
+            echo "sign framework $fw"; codesign --force --sign - --timestamp=none "$fw"
+          done
+          if ! codesign --force --sign - --timestamp=none "$BAPP" 2> cs_err.log; then
+            echo "codesign failed:"; cat cs_err.log || true
+            for f in "$BAPP"/AppIcon*.png; do
+              [ -f "$f" ] || continue
+              sips -s format png "$f" --out "$f.re" >/dev/null 2>&1 && mv "$f.re" "$f" && chmod 644 "$f" || true
+            done
+            codesign --force --sign - --timestamp=none "$BAPP"
+          fi
+          rm -f cs_err.log
+          codesign --verify --deep --strict --verbose=2 "$BAPP"
+          VER=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$BAPP/Info.plist")
+          BLD=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$BAPP/Info.plist")
+          BID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$BAPP/Info.plist")
+          echo "VERSION=$VER BUILD=$BLD BID=$BID"
+          echo "VER=$VER" >> "$GITHUB_ENV"
+          rm -f PianoPractice.ipa
+          zip -qr PianoPractice.ipa Payload
+          ls -lh PianoPractice.ipa
+          SC=$(find "$BAPP" -name "*.musicxml" | wc -l | tr -d ' ')
+          PCM=$(find "$BAPP" -name "*.m4a" | wc -l | tr -d ' ')
+          GLB=$(find "$BAPP" -name "*.glb" | wc -l | tr -d ' ')
+          CAR=$(find "$BAPP" -maxdepth 1 -name "Assets.car" | wc -l | tr -d ' ')
+          ICONNAME=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconName' "$BAPP/Info.plist" 2>/dev/null || echo "")
+          echo "musicxml=$SC m4a=$PCM glb=$GLB Assets.car=$CAR CFBundleIconName=$ICONNAME"
+          if [ "$SC" -lt 200 ] || [ "$PCM" -lt 60 ] || [ "$GLB" -lt 1 ]; then
+            echo "::error::resources missing inside app bundle"; exit 1
+          fi
+          if [ "$CAR" -lt 1 ] || [ -z "$ICONNAME" ]; then
+            echo "::error::app icon missing in bundle"; exit 1
+          fi
+
+      - name: Build for simulator
+        run: |
+          set +e
+          cd app
+          xcodebuild -project PianoPractice.xcodeproj -scheme PianoPractice -configuration Release \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$GITHUB_WORKSPACE/app/build-sim" \
+            CODE_SIGNING_ALLOWED=NO MARKETING_VERSION="$APP_VERSION" CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            build > "$GITHUB_WORKSPACE/sim_build.log" 2>&1
+          RC=$?
+          set -e
+          echo "xcodebuild (sim) rc=$RC"
+          if [ "$RC" -ne 0 ]; then
+            python3 - <<'PY'
+import urllib.parse
+lines = open("sim_build.log", encoding="utf-8", errors="ignore").read().splitlines()
+out = [l for l in lines if "error:" in l.lower()][:15] or lines[-15:]
+print("::error::" + urllib.parse.quote("\n".join(out)[:6000]))
+PY
+            exit "$RC"
+          fi
+
+      - name: Smoke test on iOS Simulator
+        timeout-minutes: 30
+        run: |
+          set -e
+          mkdir -p shots
+          SIMAPP=$(find app/build-sim/Build/Products -maxdepth 2 -name "*.app" -type d | head -1)
+          echo "SIMAPP=$SIMAPP"
+          [ -n "$SIMAPP" ] || { echo "no simulator app"; exit 1; }
+          python3 - > sim_target.txt <<'PY'
+import json, subprocess
+d = json.loads(subprocess.check_output(['xcrun', 'simctl', 'list', 'devices', 'available', '-j']))
+pick = None
+for rt, devs in d.get('devices', {}).items():
+    if '.iOS-' not in rt:
+        continue
+    for dv in devs:
+        if dv.get('isAvailable') and 'iPhone' in dv.get('name', ''):
+            pick = (dv['udid'], dv['name'], rt)
+            break
+    if pick:
+        break
+print('|'.join(pick) if pick else '')
+PY
+          IFS='|' read -r UDID NAME RT < sim_target.txt
+          [ -n "$UDID" ] || { echo "::error::no available iPhone simulator"; exit 1; }
+          echo "SIM=$NAME $RT $UDID"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" "$SIMAPP"
+          BID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$SIMAPP/Info.plist")
+          echo "BID=$BID"
+
+          # 默认页：启动后取进程存活，并截图
+          OUT=$(xcrun simctl launch "$UDID" "$BID" 2>&1); echo "launch: $OUT"
+          PID=$(echo "$OUT" | sed -n 's/.*: *\([0-9][0-9]*\)$/\1/p')
+          sleep 12
+          xcrun simctl io "$UDID" screenshot "$PWD/shots/smoke-live.png" >/dev/null 2>&1 || true
+          if [ -n "$PID" ] && ps -p "$PID" >/dev/null 2>&1; then
+            echo "app alive (pid=$PID)"
+          else
+            echo "::error::app exited after launch (possible crash)"
+            find "$HOME/Library/Logs/DiagnosticReports" -name '*.ips' -mmin -5 2>/dev/null | head -5 || true
+            exit 1
+          fi
+
+          # 逐页截图（对方 App 支持 -tab score|sight|course|interval|metronome|live）
+          for TAB in score sight course interval metronome; do
+            xcrun simctl terminate "$UDID" "$BID" >/dev/null 2>&1 || true
+            sleep 1
+            xcrun simctl launch "$UDID" "$BID" -tab "$TAB" >/dev/null 2>&1 || true
+            sleep 8
+            xcrun simctl io "$UDID" screenshot "$PWD/shots/smoke-$TAB.png" >/dev/null 2>&1 || true
+            ALIVE=$(xcrun simctl spawn "$UDID" launchctl list 2>/dev/null | grep -c "$BID" || true)
+            echo "tab=$TAB alive=$ALIVE"
+          done
+          for f in shots/smoke-*.png; do [ -f "$f" ] && cp "$f" "sim-smoke-${f#shots/smoke-}"; done
+          ls -la sim-smoke-*.png 2>/dev/null || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: PianoPractice-ipa
+          path: |
+            PianoPractice.ipa
+            sim-smoke*.png
+          if-no-files-found: warn
