@@ -67,12 +67,8 @@ jobs:
           echo "xcodebuild rc=$RC"
           tail -3 "$GITHUB_WORKSPACE/xcb.log"
           if [ "$RC" -ne 0 ]; then
-            python3 - <<'PY'
-import urllib.parse
-lines = open("xcb.log", encoding="utf-8", errors="ignore").read().splitlines()
-out = [l for l in lines if "error:" in l.lower()][:25] or lines[-20:]
-print("::error::" + urllib.parse.quote("\n".join(out)[:6000]))
-PY
+            cd "$GITHUB_WORKSPACE"
+            python3 -c 'import urllib.parse; lines=open("xcb.log",encoding="utf-8",errors="ignore").read().splitlines(); out=[l for l in lines if "error:" in l.lower()][:25] or lines[-20:]; print("::error::" + urllib.parse.quote("\n".join(out)[:6000]))'
             exit "$RC"
           fi
 
@@ -140,12 +136,8 @@ PY
           set -e
           echo "xcodebuild (sim) rc=$RC"
           if [ "$RC" -ne 0 ]; then
-            python3 - <<'PY'
-import urllib.parse
-lines = open("sim_build.log", encoding="utf-8", errors="ignore").read().splitlines()
-out = [l for l in lines if "error:" in l.lower()][:15] or lines[-15:]
-print("::error::" + urllib.parse.quote("\n".join(out)[:6000]))
-PY
+            cd "$GITHUB_WORKSPACE"
+            python3 -c 'import urllib.parse; lines=open("sim_build.log",encoding="utf-8",errors="ignore").read().splitlines(); out=[l for l in lines if "error:" in l.lower()][:15] or lines[-15:]; print("::error::" + urllib.parse.quote("\n".join(out)[:6000]))'
             exit "$RC"
           fi
 
@@ -157,24 +149,9 @@ PY
           SIMAPP=$(find app/build-sim/Build/Products -maxdepth 2 -name "*.app" -type d | head -1)
           echo "SIMAPP=$SIMAPP"
           [ -n "$SIMAPP" ] || { echo "no simulator app"; exit 1; }
-          python3 - > sim_target.txt <<'PY'
-import json, subprocess
-d = json.loads(subprocess.check_output(['xcrun', 'simctl', 'list', 'devices', 'available', '-j']))
-pick = None
-for rt, devs in d.get('devices', {}).items():
-    if '.iOS-' not in rt:
-        continue
-    for dv in devs:
-        if dv.get('isAvailable') and 'iPhone' in dv.get('name', ''):
-            pick = (dv['udid'], dv['name'], rt)
-            break
-    if pick:
-        break
-print('|'.join(pick) if pick else '')
-PY
-          IFS='|' read -r UDID NAME RT < sim_target.txt
+          UDID=$(python3 -c 'import json,subprocess; d=json.loads(subprocess.check_output(["xcrun","simctl","list","devices","available","-j"])); print(next((dv["udid"] for rt,devs in d["devices"].items() if ".iOS-" in rt for dv in devs if dv.get("isAvailable") and "iPhone" in dv.get("name","")),""))')
           [ -n "$UDID" ] || { echo "::error::no available iPhone simulator"; exit 1; }
-          echo "SIM=$NAME $RT $UDID"
+          echo "SIM UDID=$UDID"
           xcrun simctl boot "$UDID" || true
           xcrun simctl bootstatus "$UDID" -b
           xcrun simctl install "$UDID" "$SIMAPP"
