@@ -864,17 +864,14 @@ struct ScoreScreen: View {
         if #available(iOS 27, *) {
             page.toolbar {
                 pieceItem
-                    .visibilityPriority(.high)
                 if let c = m.piece?.course, !compact { courseItems(c) }
                 speedItem
                 // On a bar too narrow for everything, the system moves items into 更多, lowest priority first.
                 if !m.busy {
                     demoItem
-                        .visibilityPriority(.low)
                 }
                 // The page's one main action, always in the same corner.
                 mainItem
-                    .visibilityPriority(.high)
                 optionsItem
                 SharedToolbar(state: state)
             }

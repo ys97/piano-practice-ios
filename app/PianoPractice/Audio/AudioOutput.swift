@@ -113,11 +113,8 @@ final class SystemAudioOutput: AudioOutput {
         }
         let node = AVAudioSourceNode(format: format, renderBlock: render)
         e.attach(node)
-        if #available(iOS 27, *) {
-            try e.connectNode(node, to: e.mainMixerNode, format: format)
-        } else {
-            e.connect(node, to: e.mainMixerNode, format: format)
-        }
+        // Xcode 26's SDK has no connectNode; the classic connect works on every iOS this app ships to.
+        e.connect(node, to: e.mainMixerNode, format: format)
         // UI tests strike keys and run the metronome; the machine they run on stays quiet.
         e.mainMixerNode.outputVolume = muted ? 0 : 1
         e.prepare()
