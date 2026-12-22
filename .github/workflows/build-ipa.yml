@@ -16,23 +16,19 @@ env:
 
 jobs:
   build:
-    runs-on: xcode-27
+    runs-on: macos-15-intel
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
 
-      - name: Select Xcode 27.2
+      - name: Select newest Xcode
         run: |
           set -e
           ls -d /Applications/Xcode_*.app || true
-          if [ -d /Applications/Xcode_27.2.app ]; then
-            XC=/Applications/Xcode_27.2.app
-          else
-            XC=$(ls -d /Applications/Xcode_*.app 2>/dev/null | grep -viE "beta|Release.Candidate" | sort -V | tail -1)
-          fi
-          [ -n "$XC" ] || { echo "no Xcode found"; exit 1; }
+          XC=$(ls -d /Applications/Xcode_*.app 2>/dev/null | grep -viE "beta|Release.Candidate" | sort -V | tail -1)
+          [ -n "$XC" ] || XC=$(xcode-select -p)
           echo "Using Xcode at $XC"
-          sudo xcode-select -s "$XC/Contents/Developer"
+          if [ -d "$XC/Contents/Developer" ]; then sudo xcode-select -s "$XC/Contents/Developer"; fi
           xcodebuild -version
           swift --version || true
 
