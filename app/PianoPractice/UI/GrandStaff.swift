@@ -53,11 +53,12 @@ struct GrandStaff: View {
             // On a phone in landscape the staff gets narrower, not smaller: the notes stay as large as the
             // height allows.
             let span = bottom - top
-            let width = compact ? min(M.width, max(560 + Double(keyCount) * 12, size.width / max(1, size.height) * span)) : M.width
-            let scale = min(size.width / width, size.height / span)
+            let aspect = Double(size.width / max(1, size.height))
+            let width: Double = compact ? min(M.width, max(560 + Double(keyCount) * 12, aspect * span)) : M.width
+            let scale = min(Double(size.width) / width, Double(size.height) / span)
             let f = Frame(start: noteAreaStart, end: width - (M.width - M.noteAreaEnd), rightX: width - (M.width - M.rightX))
-            ctx.translateBy(x: (size.width - width * scale) / 2, y: (size.height - span * scale) / 2 - top * scale)
-            ctx.scaleBy(x: scale, y: scale)
+            ctx.translateBy(x: (size.width - CGFloat(width * scale)) / 2, y: (size.height - CGFloat(span * scale)) / 2 - CGFloat(top * scale))
+            ctx.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
             drawStaff(&ctx, colors, f)
             if showLandmarks { drawLandmarks(&ctx, colors, f) }
             for c in chords { drawChord(&ctx, c, colors, f) }

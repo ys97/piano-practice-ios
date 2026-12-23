@@ -65,7 +65,6 @@ final class ScoreWeb {
     var onLoaded: (LoadedScore) -> Void = { _ in }
     var onError: (String) -> Void = { _ in }
     var onMeasureTap: (Int) -> Void = { _ in }
-    var onMeasureLongPress: (Int) -> Void = { _ in }
     private(set) var zoom = 1.0
     private var ready = false
     private var queue: [String] = []
@@ -82,7 +81,6 @@ final class ScoreWeb {
       onLoaded(json) { webkit.messageHandlers.bridge.postMessage({ t: "loaded", v: json }); },
       onError(msg) { webkit.messageHandlers.bridge.postMessage({ t: "error", v: String(msg) }); },
       onMeasureTap(m) { webkit.messageHandlers.bridge.postMessage({ t: "tap", v: m }); },
-      onMeasureLongPress(m) { webkit.messageHandlers.bridge.postMessage({ t: "long", v: m }); },
     };
     """
 
@@ -140,7 +138,6 @@ final class ScoreWeb {
             log.error("score page failed: \(m["v"] as? String ?? "", privacy: .public)")
             onError("这份乐谱读不出来。")
         case "tap": onMeasureTap((m["v"] as? NSNumber)?.intValue ?? 0)
-        case "long": onMeasureLongPress((m["v"] as? NSNumber)?.intValue ?? 0)
         default: break
         }
     }

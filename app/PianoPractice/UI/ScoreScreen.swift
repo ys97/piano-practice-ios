@@ -19,12 +19,18 @@ final class ScoreModel: ObservableObject {
     @Published var error: String?
     @Published private(set) var pieceKey: String?
     @Published var handsChoice = HandSelection.both { didSet { rebuild() } }
-    @Published var loopOn = false { didSet { if loopOn != oldValue { rebuild() } } }
+    @Published var loopOn = false {
+        didSet {
+            if !loopOn { rangeStart = nil }
+            if loopOn != oldValue && !swappingScore { rebuild() }
+        }
+    }
     @Published private(set) var loopLo = 0
     @Published private(set) var loopHi = 0
     @Published var followMode = FollowMode.wait {
         didSet {
             jumpMeasure = nil
+            rangeStart = nil
             rebuild()
         }
     }
@@ -45,6 +51,12 @@ final class ScoreModel: ObservableObject {
     private(set) var follower: WaitFollower?
     private var nextStatus: String?
     private var jumpMeasure: Int?
+    /// The first measure tapped for a loop; the next tap on another measure sets the range.
+    private var rangeStart: Int?
+    /// Set while `setLoaded` swaps the score, so resetting `loopOn` does not rebuild mid-swap.
+    private var swappingScore = false
+    /// A cancelled loop leaves the cursor where it is and keeps the pass's marks.
+    private var keepMarksNextRebuild = false
     private var scorer: PassScorer?
     private var recorder: Recorder?
     private var holdChecker: HoldChecker?
@@ -104,10 +116,32 @@ final class ScoreModel: ObservableObject {
     }
 
     func setLoop(_ lo: Int, _ hi: Int) {
+        rangeStart = lo
+        jumpMeasure = nil
         guard (lo, hi) != (loopLo, loopHi) else { return }
         loopLo = lo
         loopHi = hi
         if loopOn { rebuild() }
+    }
+
+    /// The loop switch, from the options sheet or the pill. Turning it off leaves the cursor
+    /// where it is: cancelling a selection is not a fresh start of the piece.
+    func setLoopOn(_ on: Bool) {
+        if on {
+            loopOn = true
+        } else if loopOn {
+            let at = followMode == .wait ? (measureNow ?? loopLo) : loopLo
+            cancelLoop(leaveAt: at)
+        }
+    }
+
+    /// Ends the loop with the cursor on `measure`, keeping the marks already painted.
+    private func cancelLoop(leaveAt measure: Int) {
+        guard loopOn else { return }
+        rangeStart = nil
+        jumpMeasure = min(max(0, measure), max(0, measures - 1))
+        keepMarksNextRebuild = true
+        loopOn = false
     }
 
     private func label(_ m: Int) -> String { midiLabel(m, state.settings.naming, preferFlat: state.settings.preferFlat) }
@@ -119,7 +153,6 @@ final class ScoreModel: ObservableObject {
     func attach(_ t: Tokens) {
         listenForLoad(onScreen: true)
         web.onMeasureTap = { [weak self] in self?.measureTap($0) }
-        web.onMeasureLongPress = { [weak self] in self?.measureLongPress($0) }
         theme(t)
         web.setZoom(Double(state.settings.scoreZoom) / 100)
         if state.piece == nil { state.setPiece(state.loadSavedPiece() ?? state.builtIns.first.flatMap(state.builtInPiece)!) }
@@ -134,7 +167,6 @@ final class ScoreModel: ObservableObject {
         robot = nil
         listenForLoad(onScreen: false)
         web.onMeasureTap = { _ in }
-        web.onMeasureLongPress = { _ in }
     }
 
     /// Where the page's load results go. A score can finish loading after the page has gone: its result must
@@ -185,9 +217,15 @@ final class ScoreModel: ObservableObject {
         if let h = piece?.hand { l.score = l.score.withStudentHand(h) }
         loaded = l
         error = nil
+        // The loop belongs to the piece that was open; the next one starts without one.
+        swappingScore = true
+        loopOn = false
+        swappingScore = false
         loopLo = 0
         loopHi = min(3, l.score.measureCount - 1)
         jumpMeasure = nil
+        rangeStart = nil
+        keepMarksNextRebuild = false
         loadRobot()
         rebuild()
     }
@@ -221,6 +259,9 @@ final class ScoreModel: ObservableObject {
     /// A fresh pass: what Android rebuilds whenever the score, hands, loop, mode or restart changes.
     func rebuild() {
         let l = loaded
+        // A jump is for this rebuild only; later rebuilds go back to the range start.
+        let jm = jumpMeasure
+        jumpMeasure = nil
         cancelHoldClock()
         scoredSteps.removeAll()
         holdAccompanied = false
@@ -228,9 +269,9 @@ final class ScoreModel: ObservableObject {
         follower = l.map { l in
             let s = state.settings
             let wf = WaitFollower(l.score, hands, loop: loop, toleranceMs: s.timingTolerance.toleranceMs, holdFullBeats: s.checkDuration, msPerWhole: msPerWhole)
-            if let jm = jumpMeasure, followMode == .wait, loop.map({ $0.contains(jm) }) ?? true {
+            if let jump = jm, loop.map({ $0.contains(jump) }) ?? true {
                 var guardCount = 0
-                while !wf.finished, l.score.steps[wf.position].measure < jm, guardCount < l.score.steps.count {
+                while !wf.finished, l.score.steps[wf.position].measure < jump, guardCount < l.score.steps.count {
                     guardCount += 1
                     let prev = wf.position
                     _ = wf.skip()
@@ -242,7 +283,11 @@ final class ScoreModel: ObservableObject {
         setActivity(.idle)
         tempo = nil
         elastic = nil
-        web.clearMarks()
+        if keepMarksNextRebuild {
+            keepMarksNextRebuild = false
+        } else {
+            web.clearMarks()
+        }
         wrongKey = nil
         newWaitPass()
         guard let f = follower else {
@@ -485,54 +530,51 @@ final class ScoreModel: ObservableObject {
             return
         }
         nextStatus = "练难点：最近几遍第 \(m + 1) 小节错得最多，已设成循环"
+        jumpMeasure = nil
         loopLo = m
         loopHi = m
+        rangeStart = m
         if loopOn { rebuild() } else { loopOn = true }
     }
 
     // MARK: - Measure taps
 
-    private func measureTap(_ raw: Int) {
-        guard !busy, loaded != nil else { return }
+    /// Tap a measure: the first tap picks the start, the second one loops the span between them.
+    /// Any tap once a range is set clears it. Every tap puts the cursor on the tapped measure;
+    /// selection stays silent so the status line is not cluttered with prompts.
+    func measureTap(_ raw: Int) {
+        guard loaded != nil, measures > 1, activity != .demo, activity != .replay else { return }
         let m = min(max(0, measures - 1), max(0, raw))
-        if followMode == .wait {
-            nextStatus = "已跳到第 \(m + 1) 小节"
-            jumpMeasure = m
-            if loopOn && !(loopLo...loopHi).contains(m) { loopOn = false }
-            rebuild()
-        } else if measures > 1 {
-            if loopOn && (loopLo, loopHi) == (m, m) {
-                nextStatus = "已取消小节循环"
-                loopOn = false
-            } else {
-                nextStatus = "已设为第 \(m + 1) 小节循环"
-                loopLo = m
-                loopHi = m
-                if loopOn { rebuild() } else { loopOn = true }
+        status = ""
+        nextStatus = ""
+        if loopOn && loopLo < loopHi {
+            cancelLoop(leaveAt: m)
+            return
+        }
+        if let a = rangeStart ?? (loopOn ? loopLo : nil) {
+            if a == m {
+                rangeStart = nil
+                if loopOn {
+                    cancelLoop(leaveAt: m)
+                } else {
+                    jumpMeasure = m
+                    rebuild()
+                }
+                return
             }
-        }
-    }
-
-    private func measureLongPress(_ raw: Int) {
-        guard !busy, loaded != nil, measures > 1 else { return }
-        let m = min(measures - 1, max(0, raw))
-        jumpMeasure = nil
-        if !loopOn {
-            nextStatus = "已循环第 \(m + 1) 小节（长按其他小节可扩展范围）"
-            loopLo = m
-            loopHi = m
-            loopOn = true
-        } else {
-            let lo = min(loopLo, m), hi = max(loopHi, m)
-            nextStatus = "循环范围：第 \(lo + 1)–\(hi + 1) 小节"
+            let lo = min(a, m), hi = max(a, m)
+            rangeStart = lo
             setLoop(lo, hi)
+            jumpMeasure = m
+            if loopOn { rebuild() } else { loopOn = true }
+            return
         }
-    }
-
-    func pickMeasure(_ m: Int) {
-        guard !busy else { return }
+        // First tap selects that single measure right away: the heatmap outlines it and the
+        // cursor sits on it, so the picked measure is always visible before the second tap.
+        rangeStart = m
         loopLo = m
         loopHi = m
+        jumpMeasure = m
         if loopOn { rebuild() } else { loopOn = true }
     }
 
@@ -968,7 +1010,7 @@ struct ScoreScreen: View {
                     .accessibilityIdentifier("score_progress")
             }
             if m.loopOn && m.measures > 1 {
-                SoftButton("循环 \(m.loopLo + 1)–\(m.loopHi + 1) ×", enabled: !m.busy) { m.loopOn = false }
+                SoftButton("循环 \(m.loopLo + 1)–\(m.loopHi + 1) ×", enabled: m.activity != .demo && m.activity != .replay) { m.setLoopOn(false) }
                     .accessibilityIdentifier("loop_pill")
             }
             if let c = nextCourse, !m.busy {
@@ -989,7 +1031,7 @@ struct ScoreScreen: View {
                     if let rh = r.rhythm { Figure(value: "\(rh)", label: "节奏", size: 28) }
                 }
                 Figure(value: "\(r.overall)", label: "总分", size: compact ? 22 : 28, color: t.accent)
-                Heatmap(errors: Array(r.measureErrors.prefix(m.measures)), loop: m.loop) { m.pickMeasure($0) }
+                Heatmap(errors: Array(r.measureErrors.prefix(m.measures)), loop: m.loop) { m.measureTap($0) }
                     .frame(maxWidth: compact ? 240 : 360)
             }
         }
@@ -1005,17 +1047,14 @@ struct ScoreScreen: View {
         if #available(iOS 27, *) {
             page.toolbar {
                 pieceItem
-                    .visibilityPriority(.high)
                 if let c = m.piece?.course, !compact { courseItems(c) }
                 speedItem
                 // On a bar too narrow for everything, the system moves items into 更多, lowest priority first.
                 if !m.busy {
                     demoItem
-                        .visibilityPriority(.low)
                 }
                 // The page's one main action, always in the same corner.
                 mainItem
-                    .visibilityPriority(.high)
                 optionsItem
                 SharedToolbar(state: state)
             }
@@ -1186,14 +1225,14 @@ struct ScoreScreen: View {
                 }
             }
             Section("段落") {
-                Toggle(isOn: Binding(get: { m.loopOn }, set: { m.loopOn = $0 })) {
+                Toggle(isOn: Binding(get: { m.loopOn }, set: { m.setLoopOn($0) })) {
                     RowLabel("循环小节", summary: m.loopOn && m.measures > 1 ? "第 \(m.loopLo + 1) – \(m.loopHi + 1) 小节" : nil)
                 }
-                .disabled(m.measures <= 1 || m.busy)
+                .disabled(m.measures <= 1 || m.activity == .demo || m.activity == .replay)
                 if m.loopOn && m.measures > 1 {
                     VStack(alignment: .leading) {
                         Text("拖动选择要循环的小节").font(size: 14).foregroundStyle(.secondary)
-                        RangeSlider(lower: Double(m.loopLo), upper: Double(m.loopHi), bounds: 0...Double(m.measures - 1), enabled: !m.busy) { lo, hi in
+                        RangeSlider(lower: Double(m.loopLo), upper: Double(m.loopHi), bounds: 0...Double(m.measures - 1), enabled: m.activity != .demo && m.activity != .replay) { lo, hi in
                             m.setLoop(Int(lo.rounded()), Int(hi.rounded()))
                         }
                     }

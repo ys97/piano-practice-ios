@@ -69,7 +69,7 @@ struct PianoKeyboard: View {
                 }
                 if let g = glyphs[k.midi] {
                     ctx.draw(Text(g).font(.system(size: 18, weight: .bold)).tinted(.white),
-                             at: CGPoint(x: k.left + k.width / 2, y: blackH + (textBottom - blackH) / 2 - 6))
+                             at: CGPoint(x: k.left + k.width / 2, y: blackH + (textBottom - blackH) / 2 - CGFloat(6)))
                 }
             }
             for k in keys where k.black {

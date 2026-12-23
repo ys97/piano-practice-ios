@@ -258,9 +258,7 @@ struct CourseScreen: View {
                 }
                 // On a bar too narrow for everything, the system moves items into 更多, lowest priority first.
                 jumpItem(bar)
-                    .visibilityPriority(.high)
                 learnedItem(bar)
-                    .visibilityPriority(.low)
                 packsItem
                 SharedToolbar(state: state)
             }

@@ -172,13 +172,10 @@ struct SightReadingScreen: View {
         if #available(iOS 27, *) {
             page.toolbar {
                 clefItem
-                    .visibilityPriority(.high)
                 hintItem
                 // On a bar too narrow for everything, the system moves items into 更多, lowest priority first.
                 listenItem
-                    .visibilityPriority(.low)
                 skipItem
-                    .visibilityPriority(.high)
                 optionsItem
                 SharedToolbar(state: state)
             }
