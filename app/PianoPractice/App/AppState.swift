@@ -294,7 +294,7 @@ final class AppState: ObservableObject {
     func updateSettings(_ f: (inout Settings) -> Void) {
         var s = settings
         f(&s)
-        s.scoreZoom = min(140, max(80, s.scoreZoom))
+        s.scoreZoom = min(180, max(80, s.scoreZoom))
         guard s != settings else { return }
         settings = s
         let p = prefs
@@ -344,7 +344,7 @@ final class AppState: ObservableObject {
         s.showHands = bool("showHands", d.showHands)
         s.handsPlace = HandsPlace(x: float("handsX", d.handsPlace.x), y: float("handsY", d.handsPlace.y), dock: int("handsDock", d.handsPlace.dock))
         s.pass = PassCriteria(requireBothHands: bool("passBothHands", d.pass.requireBothHands), percent: int("passPercent", d.pass.percent), score: int("passScore", d.pass.score))
-        s.scoreZoom = min(140, max(80, int("scoreZoom", d.scoreZoom)))
+        s.scoreZoom = min(180, max(80, int("scoreZoom", d.scoreZoom)))
         s.timingTolerance = p.string(forKey: "timingTolerance").flatMap(TimingTolerance.init(rawValue:)) ?? d.timingTolerance
         s.checkDuration = bool("holdFullBeats", d.checkDuration)
         return s
