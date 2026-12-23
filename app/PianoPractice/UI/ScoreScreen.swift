@@ -410,7 +410,7 @@ final class ScoreModel: ObservableObject {
     /// Tap a measure: the first tap picks the start, the second one loops the span between them.
     /// Any tap once a range is set clears it and leaves the cursor on the tapped measure, with
     /// the marks kept: cancelling a selection is not a restart of the piece.
-    private func measureTap(_ raw: Int) {
+    func measureTap(_ raw: Int) {
         guard loaded != nil, measures > 1, activity != .demo, activity != .replay else { return }
         let m = min(max(0, measures - 1), max(0, raw))
         if loopOn && loopLo < loopHi {
@@ -447,15 +447,6 @@ final class ScoreModel: ObservableObject {
             loopHi = m
             if loopOn { rebuild() } else { loopOn = true }
         }
-    }
-
-    func pickMeasure(_ m: Int) {
-        guard !busy else { return }
-        jumpMeasure = nil
-        loopLo = m
-        loopHi = m
-        rangeStart = m
-        if loopOn { rebuild() } else { loopOn = true }
     }
 
     // MARK: - Activities
@@ -886,7 +877,7 @@ struct ScoreScreen: View {
                     if let rh = r.rhythm { Figure(value: "\(rh)", label: "节奏", size: 28) }
                 }
                 Figure(value: "\(r.overall)", label: "总分", size: compact ? 22 : 28, color: t.accent)
-                Heatmap(errors: Array(r.measureErrors.prefix(m.measures)), loop: m.loop) { m.pickMeasure($0) }
+                Heatmap(errors: Array(r.measureErrors.prefix(m.measures)), loop: m.loop) { m.measureTap($0) }
                     .frame(maxWidth: compact ? 240 : 360)
             }
         }
