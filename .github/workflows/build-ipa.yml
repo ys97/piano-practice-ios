@@ -9,8 +9,8 @@ permissions:
   contents: read
 
 env:
-  APP_VERSION: "0.6.11"
-  BUILD_NUMBER: "29"
+  APP_VERSION: "0.6.12"
+  BUILD_NUMBER: "${{ github.run_number }}"
 
 jobs:
   build:
