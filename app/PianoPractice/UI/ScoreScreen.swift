@@ -408,13 +408,14 @@ final class ScoreModel: ObservableObject {
     // MARK: - Measure taps
 
     /// Tap a measure: the first tap picks the start, the second one loops the span between them.
-    /// Any tap once a range is set clears it and leaves the cursor on the tapped measure, with
-    /// the marks kept: cancelling a selection is not a restart of the piece.
+    /// Any tap once a range is set clears it. Every tap puts the cursor on the tapped measure;
+    /// selection stays silent so the status line is not cluttered with prompts.
     func measureTap(_ raw: Int) {
         guard loaded != nil, measures > 1, activity != .demo, activity != .replay else { return }
         let m = min(max(0, measures - 1), max(0, raw))
+        status = ""
+        nextStatus = ""
         if loopOn && loopLo < loopHi {
-            nextStatus = "已取消循环"
             cancelLoop(leaveAt: m)
             return
         }
@@ -422,29 +423,28 @@ final class ScoreModel: ObservableObject {
             if a == m {
                 rangeStart = nil
                 if loopOn {
-                    nextStatus = "已取消小节循环"
                     cancelLoop(leaveAt: m)
                 } else {
-                    status = "已取消选择"
+                    jumpMeasure = m
+                    rebuild()
                 }
                 return
             }
             let lo = min(a, m), hi = max(a, m)
-            nextStatus = "循环第 \(lo + 1)–\(hi + 1) 小节"
             rangeStart = lo
             setLoop(lo, hi)
-            if !loopOn { loopOn = true }
+            jumpMeasure = m
+            if loopOn { rebuild() } else { loopOn = true }
             return
         }
         rangeStart = m
         if followMode == .wait {
-            nextStatus = "已跳到第 \(m + 1) 小节（再点一节设为循环）"
             jumpMeasure = m
             rebuild()
         } else {
-            nextStatus = "已设为第 \(m + 1) 小节循环"
             loopLo = m
             loopHi = m
+            jumpMeasure = m
             if loopOn { rebuild() } else { loopOn = true }
         }
     }
