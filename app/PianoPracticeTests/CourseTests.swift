@@ -200,7 +200,7 @@ struct CourseTests {
 
     @Test func coursePacksImportListReadAndDelete() throws {
         let packs = CoursePacks(dir: tempDir())
-        #expect(packs.list().map(\.id) == ["beyer", "thompson1"])
+        #expect(packs.list().map(\.id) == ["beyer", "thompson1", "thompson2"])
         #expect(packs.list()[0].builtin == .beyer)
         let builtin = Book.beyer.courseBook
         let beyerEntries = packs.entries(builtin) { path in
@@ -229,7 +229,7 @@ struct CourseTests {
         let pack2 = try packs.importZip(fileName: "AlbumPack.zip", zipData: zipData([("AlbumPack/index.json", arrIndex), ("AlbumPack/scores/a01.musicxml", xml2)]))
         #expect(pack2.id == "albumpack")
         #expect(pack2.zh == "AlbumPack")
-        #expect(packs.list().map(\.id) == ["beyer", "thompson1", "albumpack", "czerny599"])
+        #expect(packs.list().map(\.id) == ["beyer", "thompson1", "thompson2", "albumpack", "czerny599"])
 
         let loaded1 = packs.entries(pack1) { _ in nil }
         #expect(loaded1.count == 1)
@@ -242,7 +242,27 @@ struct CourseTests {
 
         packs.delete("beyer")
         packs.delete("czerny599")
-        #expect(packs.list().map(\.id) == ["beyer", "thompson1", "albumpack"])
+        #expect(packs.list().map(\.id) == ["beyer", "thompson1", "thompson2", "albumpack"])
+    }
+
+    @Test func aThompson2PackImportedBeforeTheBuiltInBookYieldsToIt() throws {
+        let dir = tempDir()
+        let pack = dir.appending(path: "thompson2")
+        try FileManager.default.createDirectory(at: pack, withIntermediateDirectories: true)
+        try #"{"id":"thompson2","zh":"小汤2","title":"约翰·汤普森简易钢琴教程 第二册","unit":"首曲子"}"#
+            .write(to: pack.appending(path: "pack.json"), atomically: true, encoding: .utf8)
+        try #"[{"id":"th2-01","label":"上学的日子","file":"01.musicxml"}]"#
+            .write(to: pack.appending(path: "index.json"), atomically: true, encoding: .utf8)
+        let packs = CoursePacks(dir: dir)
+        #expect(packs.list().map(\.id) == ["beyer", "thompson1", "thompson2"])
+        #expect(packs.list().first { $0.id == "thompson2" }?.builtin == .thompson2)
+        packs.delete("thompson2")
+        #expect(FileManager.default.fileExists(atPath: pack.path))
+
+        let zipIndex = #"{"id":"thompson2","zh":"小汤2","title":"约翰·汤普森简易钢琴教程 第二册","unit":"首曲子","entries":[{"id":"th2-01","label":"上学的日子","file":"01.musicxml"}]}"#
+        let imported = try packs.importZip(fileName: "thompson2.zip", zipData: zipData([("index.json", zipIndex), ("01.musicxml", "<score-partwise/>")]))
+        #expect(imported.id == "pack-thompson2")
+        #expect(packs.list().map(\.id) == ["beyer", "thompson1", "thompson2", "pack-thompson2"])
     }
 
     @Test func coursePacksRejectsZipSlipAndInvalidPacks() throws {
@@ -258,6 +278,6 @@ struct CourseTests {
             let zip = try zipData(files)
             #expect(throws: (any Error).self, "\(files.map(\.0))") { try packs.importZip(fileName: "bad.zip", zipData: zip) }
         }
-        #expect(packs.list().map(\.id) == ["beyer", "thompson1"])
+        #expect(packs.list().map(\.id) == ["beyer", "thompson1", "thompson2"])
     }
 }

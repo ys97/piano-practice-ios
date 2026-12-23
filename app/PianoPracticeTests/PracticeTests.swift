@@ -94,6 +94,19 @@ struct RecordingTests {
         ])
     }
 
+    @Test func cutAppNotesEndsAccompanimentAtTheCut() {
+        let r = Recorder(0)
+        r.on(0, 60, 90)
+        r.on(0, 48, 70, .teacher)
+        r.off(800 * ms, 48, .teacher)
+        r.cutAppNotes(200 * ms)
+        r.off(300 * ms, 60)
+        let events = r.finish(400 * ms)
+        #expect(events.contains(.off(timeMs: 200, midi: 48, channel: .teacher)))
+        #expect(!events.contains(.off(timeMs: 800, midi: 48, channel: .teacher)))
+        #expect(events.contains(.off(timeMs: 300, midi: 60, channel: .student)))
+    }
+
     @Test func varLenEncoding() {
         #expect(SmfWriter.varLen(0) == [0])
         #expect(SmfWriter.varLen(127) == [0x7F])
@@ -218,24 +231,45 @@ struct WaitFollowerTests {
     @Test func advancesOnlyWhenEveryKeyOfTheStepIsPlayed() {
         let f = WaitFollower(score, .both)
         #expect(f.position == 0)
-        #expect(f.onNoteOn(60) == .partial(step: 0, remaining: [48]))
+        #expect(f.onNoteOn(60) == [.partial(step: 0, remaining: [48])])
         #expect(f.position == 0)
-        #expect(f.onNoteOn(48) == .advanced(from: 0, to: 1, wrapped: false))
-        #expect(f.onNoteOn(64) == .advanced(from: 1, to: 2, wrapped: false))
+        #expect(f.onNoteOn(48) == [.advanced(from: 0, to: 1, wrapped: false)])
+        #expect(f.onNoteOn(64) == [.advanced(from: 1, to: 2, wrapped: false)])
     }
 
-    @Test func chordsMayBeRolledInAnyOrder() {
-        let f = WaitFollower(score, .right)
+    @Test func chordsMustLandTogetherAndStayDown() {
+        let f = WaitFollower(score, .right, toleranceMs: 180)
         _ = f.onNoteOn(60)
         _ = f.onNoteOn(64)
-        #expect(f.onNoteOn(72) == .partial(step: 2, remaining: [67]))
-        #expect(f.onNoteOn(72) == .ignored)
-        #expect(f.onNoteOn(67) == .advanced(from: 2, to: 4, wrapped: false))
+        #expect(f.onNoteOn(72, at: 0) == [.partial(step: 2, remaining: [67])])
+        #expect(f.onNoteOn(72, at: 10) == [.partial(step: 2, remaining: [67])])
+        #expect(f.onNoteOn(67, at: 50) == [.advanced(from: 2, to: 4, wrapped: false)])
+    }
+
+    @Test func chordOutsideToleranceIsApartAndStillPasses() {
+        let f = WaitFollower(score, .right, toleranceMs: 180)
+        _ = f.onNoteOn(60)
+        _ = f.onNoteOn(64)
+        #expect(f.onNoteOn(72, at: 0) == [.partial(step: 2, remaining: [67])])
+        #expect(f.onNoteOn(67, at: 200) == [.apart(step: 2), .advanced(from: 2, to: 4, wrapped: false)])
+        #expect(f.position == 4)
+        #expect(f.mistakes.count == 1)
+    }
+
+    @Test func firstChordKeyReleasedBeforeTheSecondIsApartAndStillPasses() {
+        let f = WaitFollower(score, .right, toleranceMs: 180)
+        _ = f.onNoteOn(60)
+        _ = f.onNoteOn(64)
+        _ = f.onNoteOn(72, at: 0)
+        _ = f.onNoteOff(72, at: 20)
+        #expect(f.onNoteOn(67, at: 40) == [.apart(step: 2), .advanced(from: 2, to: 4, wrapped: false)])
+        #expect(f.position == 4)
+        #expect(f.mistakes.count == 1)
     }
 
     @Test func wrongKeysAreRecordedAndDoNotAdvance() {
         let f = WaitFollower(score, .right)
-        #expect(f.onNoteOn(62) == .wrong(step: 0, midi: 62))
+        #expect(f.onNoteOn(62) == [.wrong(step: 0, midi: 62)])
         #expect(f.position == 0)
         #expect(f.mistakes.count == 1)
         _ = f.onNoteOn(60)
@@ -248,9 +282,9 @@ struct WaitFollowerTests {
         let f = WaitFollower(score, .left)
         #expect(f.position == 0)
         #expect(f.remaining == [48])
-        if case .wrong = f.onNoteOn(60) {} else { Issue.record("expected wrong") }
-        #expect(f.onNoteOn(48) == .advanced(from: 0, to: 6, wrapped: false))
-        #expect(f.onNoteOn(43) == .finished(from: 6))
+        if f.onNoteOn(60).contains(.wrong(step: 0, midi: 60)) {} else { Issue.record("expected wrong") }
+        #expect(f.onNoteOn(48) == [.advanced(from: 0, to: 6, wrapped: false)])
+        #expect(f.onNoteOn(43) == [.finished(from: 6)])
         #expect(f.finished)
     }
 
@@ -258,21 +292,21 @@ struct WaitFollowerTests {
         let f = WaitFollower(score, .right)
         for m in [60, 64, 67, 72] { _ = f.onNoteOn(m) }
         #expect(f.position == 4)
-        #expect(f.onNoteOn(62) == .finished(from: 4))
+        #expect(f.onNoteOn(62) == [.finished(from: 4)])
     }
 
     @Test func loopWrapsToTheFirstMeasureOfTheRange() {
         let f = WaitFollower(score, .right, loop: 0...0)
         for m in [60, 64, 67] { _ = f.onNoteOn(m) }
-        #expect(f.onNoteOn(72) == .advanced(from: 2, to: 0, wrapped: true))
+        #expect(f.onNoteOn(72) == [.advanced(from: 2, to: 0, wrapped: true)])
         #expect(f.position == 0)
     }
 
     @Test func loopStartingMidScore() {
         let f = WaitFollower(score, .both, loop: 1...1)
         #expect(f.position == 4)
-        #expect(f.onNoteOn(62) == .advanced(from: 4, to: 6, wrapped: false))
-        #expect(f.onNoteOn(43) == .advanced(from: 6, to: 4, wrapped: true))
+        #expect(f.onNoteOn(62) == [.advanced(from: 4, to: 6, wrapped: false)])
+        #expect(f.onNoteOn(43) == [.advanced(from: 6, to: 4, wrapped: true)])
     }
 
     @Test func skipMovesOn() {
@@ -290,8 +324,8 @@ struct WaitFollowerTests {
         #expect(left.steps[0].notes[0].slur)
         #expect(left.steps[0].notes[0].hand == .left)
         let f = WaitFollower(left, .left)
-        #expect(f.onNoteOn(60) == .advanced(from: 0, to: 1, wrapped: false))
-        #expect(f.onNoteOn(62) == .finished(from: 1))
+        #expect(f.onNoteOn(60) == [.advanced(from: 0, to: 1, wrapped: false)])
+        #expect(f.onNoteOn(62) == [.finished(from: 1)])
     }
 
     private var tieGrace: Score {
@@ -305,10 +339,10 @@ struct WaitFollowerTests {
 
     @Test func tiedNoteIsHeldAndGraceNoteIsNeitherRequiredNorAMistake() {
         let f = WaitFollower(tieGrace, .both)
-        #expect(f.onNoteOn(60) == .advanced(from: 0, to: 2, wrapped: false))
+        #expect(f.onNoteOn(60) == [.advanced(from: 0, to: 2, wrapped: false)])
         #expect(f.remaining == [64])
-        #expect(f.onNoteOn(62) == .ignored)
-        #expect(f.onNoteOn(64) == .advanced(from: 2, to: 3, wrapped: false))
+        #expect(f.onNoteOn(62) == [.ignored])
+        #expect(f.onNoteOn(64) == [.advanced(from: 2, to: 3, wrapped: false)])
         #expect(f.mistakes.isEmpty)
         #expect(f.correctSteps == 2)
     }
@@ -316,7 +350,178 @@ struct WaitFollowerTests {
     @Test func graceNoteMayBeLeftOut() {
         let f = WaitFollower(tieGrace, .both)
         _ = f.onNoteOn(60)
-        #expect(f.onNoteOn(64) == .advanced(from: 2, to: 3, wrapped: false))
+        #expect(f.onNoteOn(64) == [.advanced(from: 2, to: 3, wrapped: false)])
         #expect(f.mistakes.isEmpty)
+    }
+}
+
+struct WaitHoldTests {
+    let msPerWhole = 2000.0
+    let tol = 180.0
+
+    private func quarters() -> Score {
+        Score(steps: [
+            step(0, 0, 0.0, [ScoreNote(midi: 60, hand: .right, duration: 0.25)]),
+            step(1, 0, 0.25, [ScoreNote(midi: 62, hand: .right, duration: 0.25)]),
+            step(2, 0, 0.5, [ScoreNote(midi: 64, hand: .right, duration: 0.25)]),
+        ], endTime: 0.75)
+    }
+
+    private func follower(_ score: Score, loop: Measures? = nil) -> WaitFollower {
+        WaitFollower(score, .right, loop: loop, toleranceMs: tol, holdFullBeats: true, msPerWhole: msPerWhole)
+    }
+
+    @Test func fullHoldAdvancesWhenTheGateIsUp() {
+        let f = follower(quarters())
+        #expect(f.onNoteOn(60, at: 0) == [.holding(step: 0)])
+        #expect(f.tick(at: 499).isEmpty)
+        #expect(f.tick(at: 500) == [.advanced(from: 0, to: 1, wrapped: false)])
+        #expect(f.position == 1)
+    }
+
+    @Test func earlyReleaseIsShortAndTheCursorMovesOn() {
+        let f = follower(quarters())
+        #expect(f.onNoteOn(60, at: 0) == [.holding(step: 0)])
+        #expect(f.onNoteOff(60, at: 100) == [.cut(step: 0), .short(step: 0, midi: 60), .advanced(from: 0, to: 1, wrapped: false)])
+        #expect(f.position == 1)
+        #expect(!f.holding)
+        #expect(f.onNoteOn(62, at: 200) == [.holding(step: 1)])
+    }
+
+    @Test func nextKeyTooEarlyIsShortCountsForTheNextStepAndIsNotAWrongKey() {
+        let f = follower(quarters())
+        _ = f.onNoteOn(60, at: 0)
+        #expect(f.onNoteOn(62, at: 100) == [.cut(step: 0), .short(step: 0, midi: 62), .advanced(from: 0, to: 1, wrapped: false), .holding(step: 1)])
+        #expect(f.mistakes.contains { if case .wrong = $0 { true } else { false } } == false)
+        #expect(f.position == 1)
+        #expect(f.holding)
+    }
+
+    @Test func nextKeyInTheEarlyWindowCountsForTheNextStep() {
+        let f = follower(quarters())
+        _ = f.onNoteOn(60, at: 0)
+        // Gate 500 ms, tolerance 180: the window opens at 320.
+        #expect(f.onNoteOn(62, at: 350) == [.advanced(from: 0, to: 1, wrapped: false), .holding(step: 1)])
+        #expect(f.position == 1)
+    }
+
+    @Test func restMustBeWaitedOutAndTheCursorWalksIt() {
+        let score = Score(steps: [
+            step(0, 0, 0.0, [ScoreNote(midi: 60, hand: .right, duration: 0.25)]),
+            step(1, 0, 0.25, []),
+            step(2, 0, 0.75, [ScoreNote(midi: 62, hand: .right, duration: 0.25)]),
+        ], endTime: 1.0)
+        let f = follower(score)
+        _ = f.onNoteOn(60, at: 0)
+        #expect(f.onNoteOn(62, at: 200) == [.cut(step: 0), .short(step: 0, midi: 62), .advanced(from: 0, to: 2, wrapped: false), .holding(step: 2)])
+        #expect(f.position == 2)
+        let clean = follower(score)
+        _ = clean.onNoteOn(60, at: 0)
+        let mid = clean.tick(at: 500)
+        #expect(mid.contains(.walked(step: 1)))
+        #expect(clean.tick(at: 1500).contains(.advanced(from: 0, to: 2, wrapped: false)))
+    }
+
+    @Test func longNoteAcrossStepsMustStayDown() {
+        let score = Score(steps: [
+            step(0, 0, 0.0, [ScoreNote(midi: 48, hand: .left, duration: 1.0), ScoreNote(midi: 60, hand: .right, duration: 0.25)]),
+            step(1, 0, 0.25, [ScoreNote(midi: 62, hand: .right, duration: 0.25)]),
+            step(2, 0, 0.5, [ScoreNote(midi: 64, hand: .right, duration: 0.25)]),
+        ], endTime: 1.0)
+        let f = WaitFollower(score, .both, toleranceMs: tol, holdFullBeats: true, msPerWhole: msPerWhole)
+        _ = f.onNoteOn(48, at: 0)
+        #expect(f.onNoteOn(60, at: 0) == [.holding(step: 0)])
+        _ = f.tick(at: 500)
+        #expect(f.position == 1)
+        #expect(f.onNoteOff(48, at: 600) == [.short(step: 0, midi: 48)])
+        #expect(f.position == 1, "the cursor does not go back")
+    }
+
+    @Test func staccatoIsExemptFromTheReleaseCheck() {
+        let score = Score(steps: [
+            step(0, 0, 0.0, [ScoreNote(midi: 60, hand: .right, duration: 0.25, staccato: true)]),
+            step(1, 0, 0.25, [ScoreNote(midi: 62, hand: .right, duration: 0.25)]),
+        ], endTime: 0.5)
+        let f = follower(score)
+        _ = f.onNoteOn(60, at: 0)
+        #expect(f.onNoteOff(60, at: 40) == [.ignored])
+        #expect(f.holding)
+        #expect(f.tick(at: 500) == [.advanced(from: 0, to: 1, wrapped: false)])
+    }
+
+    @Test func tieUsesTheFullTiedLength() {
+        let score = Score(steps: [
+            step(0, 0, 0.0, [ScoreNote(midi: 60, hand: .right, duration: 0.5)]),
+            step(1, 0, 0.25, [ScoreNote(midi: 60, hand: .right, tieContinuation: true, duration: 0.25)]),
+            step(2, 0, 0.5, [ScoreNote(midi: 62, hand: .right, duration: 0.25)]),
+        ], endTime: 0.75)
+        let f = follower(score)
+        #expect(f.onNoteOn(60, at: 0) == [.holding(step: 0)])
+        #expect(f.onNoteOff(60, at: 100) == [.cut(step: 0), .short(step: 0, midi: 60), .advanced(from: 0, to: 2, wrapped: false)])
+        #expect(f.position == 2)
+    }
+
+    @Test func repeatedNoteMayBeRestruckInTheEarlyWindow() {
+        let score = Score(steps: [
+            step(0, 0, 0.0, [ScoreNote(midi: 60, hand: .right, duration: 0.25)]),
+            step(1, 0, 0.25, [ScoreNote(midi: 60, hand: .right, duration: 0.25)]),
+        ], endTime: 0.5)
+        let f = follower(score)
+        _ = f.onNoteOn(60, at: 0)
+        #expect(f.onNoteOn(60, at: 350) == [.advanced(from: 0, to: 1, wrapped: false), .holding(step: 1)])
+    }
+
+    @Test func loopGateRunsToTheEndOfTheRegion() {
+        let f = follower(quarters(), loop: 0...0)
+        _ = f.onNoteOn(60, at: 0)
+        _ = f.tick(at: 500)
+        _ = f.onNoteOn(62, at: 500)
+        _ = f.tick(at: 1000)
+        #expect(f.onNoteOn(64, at: 1000) == [.holding(step: 2)])
+        // Last step of the loop: gate runs to the region end (0.75), 500 ms more.
+        #expect(f.tick(at: 1499).isEmpty)
+        #expect(f.tick(at: 1500) == [.advanced(from: 2, to: 0, wrapped: true)])
+    }
+
+    @Test func lastNoteFinishesAfterItsOwnValueWithoutTrailingRests() {
+        let score = Score(steps: [
+            step(0, 0, 0.0, [ScoreNote(midi: 60, hand: .right, duration: 0.25)]),
+        ], endTime: 1.0)
+        let f = follower(score)
+        _ = f.onNoteOn(60, at: 0)
+        #expect(f.tick(at: 499).isEmpty)
+        #expect(f.tick(at: 500) == [.finished(from: 0)])
+    }
+
+    @Test func tempoChangeMidPassAppliesAtTheNextHold() {
+        let f = follower(quarters())
+        _ = f.onNoteOn(60, at: 0)
+        f.setMsPerWhole(1000)
+        #expect(f.tick(at: 500) == [.advanced(from: 0, to: 1, wrapped: false)])
+        #expect(f.onNoteOn(62, at: 500) == [.holding(step: 1)])
+        #expect(f.tick(at: 749).isEmpty)
+        #expect(f.tick(at: 750) == [.advanced(from: 1, to: 2, wrapped: false)])
+    }
+
+    @Test func settingOffAdvancesAsSoonAsTheStepIsStruck() {
+        let f = WaitFollower(quarters(), .right, toleranceMs: tol, holdFullBeats: false, msPerWhole: msPerWhole)
+        #expect(f.onNoteOn(60, at: 0) == [.advanced(from: 0, to: 1, wrapped: false)])
+    }
+
+    @Test func elasticStallUsesTheTogetherRule() {
+        let chord = Score(steps: [
+            step(0, 0, 0.0, [ScoreNote(midi: 60, hand: .right), ScoreNote(midi: 64, hand: .right)]),
+            step(1, 0, 0.5, [ScoreNote(midi: 67, hand: .right)]),
+        ], endTime: 1.0)
+        let f = ElasticFollower(chord, .right, msPerWhole: 2000, toleranceMs: 100)
+        _ = f.advanceBy(0.2)
+        #expect(f.stalled)
+        _ = f.onNoteOn(60, at: 0)
+        let second = f.onNoteOn(64, at: 150)
+        #expect(second.contains(.apart(step: 0)))
+        #expect(second.contains(.hit(step: 0, midi: 64, deviationMs: 85)))
+        #expect(!f.stalled)
+        #expect(f.hits == 2)
+        #expect(f.wrongs == 1)
     }
 }

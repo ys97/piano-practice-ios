@@ -7,9 +7,18 @@ private func hitOf(_ e: TempoEvent?) -> (step: Int, dev: Double)? {
     return nil
 }
 
+private func hitOf(_ events: [TempoEvent]) -> (step: Int, dev: Double)? {
+    for e in events { if case let .hit(s, _, d) = e { return (s, d) } }
+    return nil
+}
+
 private func isWrong(_ e: TempoEvent?) -> Bool {
     if case .wrong? = e { return true }
     return false
+}
+
+private func isWrong(_ events: [TempoEvent]) -> Bool {
+    events.contains { if case .wrong = $0 { true } else { false } }
 }
 
 struct TempoFollowerTests {
@@ -81,7 +90,7 @@ struct TempoFollowerTests {
         _ = f.advanceBy(ms(200))
         #expect(f.hesitations == 1)
         #expect(f.stalled)
-        #expect(f.onNoteOn(70) == .wrong(step: 0, midi: 70))
+        #expect(f.onNoteOn(70) == [.wrong(step: 0, midi: 70)])
         #expect(f.wrongs == 1)
         let hit = hitOf(f.onNoteOn(60))
         #expect(hit?.step == 0)
@@ -116,7 +125,7 @@ struct TempoFollowerTests {
         #expect(!f.finished)
         _ = f.advanceBy(ms(1200))
         #expect(f.finished)
-        #expect(f.onNoteOn(67) == nil)
+        #expect(f.onNoteOn(67).isEmpty)
     }
 
     @Test func holdCheckerEvaluatesLongNotesAndIgnoresShortNotes() {

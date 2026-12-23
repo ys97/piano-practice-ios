@@ -81,7 +81,8 @@ struct CourseScreen: View {
         let _ = model.packVersion
         let error = model.error
         let allBooks = state.coursePacks.list()
-        let activeBook = allBooks.first { $0.id == model.selectedPackId } ?? state.book.courseBook
+        // A stored selected_pack_id of a built-in id (an older import of 小汤2) opens the built-in book.
+        let activeBook = model.selectedPackId.flatMap { id in Book.of(id)?.courseBook ?? allBooks.first { $0.id == id } } ?? state.book.courseBook
         let entries = activeBook.builtin.map(state.course) ?? state.coursePacks.entries(activeBook) { p in AppState.bundled(p).flatMap { String(data: $0, encoding: .utf8) } }
         let settings = state.settings
         let _ = state.store.version

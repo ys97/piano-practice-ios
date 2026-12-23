@@ -124,7 +124,7 @@ struct RepeatsAndMeterTests {
         for i in 0..<8 {
             played.append(f.position)
             let e = f.onNoteOn(f.remaining.first!)
-            if i == 7 { #expect(e == .advanced(from: 23, to: 16, wrapped: true)) }
+            if i == 7 { #expect(e == [.advanced(from: 23, to: 16, wrapped: true)]) }
         }
         #expect(played == Array(16...23))
     }
@@ -311,6 +311,17 @@ struct ScoringTests {
         let relaxed = PassScorer(score, .both, nil, timed: true, fullCreditMs: TimingTolerance.relaxed.fullCreditMs, toleranceMs: TimingTolerance.relaxed.toleranceMs)
         for _ in 0..<12 { relaxed.hit(75) }
         #expect(relaxed.result().rhythm == 100)
+    }
+
+    @Test func aRepeatedStepIsCountedOnceWhenItPasses() {
+        let s = PassScorer(score, .both, nil, timed: false)
+        // A step passed with a timing mistake: its hits, plus one wrong.
+        s.wrong(0)
+        s.hit()
+        let r = s.result()
+        #expect(r.hits == 1)
+        #expect(r.wrongs == 1)
+        #expect(r.measureErrors[0] == 1)
     }
 
     @Test func tieContinuationsAndGraceNotesAreNotExpected() {

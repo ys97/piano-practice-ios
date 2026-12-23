@@ -35,6 +35,7 @@ struct ScoreNote: Equatable, Sendable {
     var finger = 0
     var slur = false
     var grace = false
+    var staccato = false
 }
 
 enum FollowMode: Int, CaseIterable, Sendable {
@@ -203,69 +204,435 @@ enum FollowEvent: Equatable {
     case finished(from: Int)
     /// A key that was already counted for this step, or a grace note.
     case ignored
+    /// The step's keys landed together; wait mode is holding them for their beats.
+    case holding(step: Int)
+    /// Chord keys were not together, or one was already up. The step still passes.
+    case apart(step: Int)
+    /// A key was released too soon, or the next step was struck too early. The step still passes.
+    case short(step: Int, midi: Int)
+    /// A spanning note from an earlier step was released too soon. The current hold continues.
+    case spanShort(step: Int, midi: Int)
+    /// The cursor walked a rest (or other skipped) step at tempo.
+    case walked(step: Int)
+    /// A hold ended early, by release or by a next-step key. Accompaniment of `step` stops.
+    case cut(step: Int)
+}
+
+/// Chord keys that landed within `toleranceMs` of each other and are still down.
+struct TogetherGate {
+    var toleranceMs: Double
+    private(set) var struckAt: [Int: Double] = [:]
+    private(set) var down: Set<Int> = []
+
+    mutating func press(_ midi: Int, at: Double) {
+        struckAt[midi] = at
+        down.insert(midi)
+    }
+
+    mutating func release(_ midi: Int) { down.remove(midi) }
+
+    mutating func reset() {
+        struckAt.removeAll()
+        down.removeAll()
+    }
+
+    var played: Set<Int> { Set(struckAt.keys) }
+    /// Keys of this attempt that are still down.
+    var held: Set<Int> { played.intersection(down) }
+
+    func allStruck(_ expected: Set<Int>) -> Bool { expected.isSubset(of: played) }
+
+    /// Every expected key has been struck, all are still down, and the strikes span at most the tolerance.
+    func together(_ expected: Set<Int>) -> Bool {
+        guard !expected.isEmpty, expected.isSubset(of: played), expected.isSubset(of: down) else { return false }
+        let times = expected.compactMap { struckAt[$0] }
+        guard let lo = times.min(), let hi = times.max() else { return false }
+        return hi - lo <= toleranceMs + 1e-9
+    }
 }
 
 /// 等待模式: the cursor waits on each step until every expected key of the chosen hands
-/// has been pressed (a chord may be rolled), then moves on. Steps without notes for the
-/// chosen hands are skipped. With `loop` (inclusive measures) it wraps around.
+/// has been struck. Timing mistakes are counted, but the step still passes. When
+/// `holdFullBeats` is on and every key is still down, the step is held for its beats.
+/// Steps without notes for the chosen hands are skipped, or walked at tempo during a hold.
+/// With `loop` (inclusive measures) it wraps around. Times are milliseconds, passed in.
 final class WaitFollower {
     private let score: Score
     private let hands: HandSelection
     private let loop: Measures?
     private let range: Range<Int>
+    private(set) var toleranceMs: Double
+    private(set) var holdFullBeats: Bool
+    private var pendingToleranceMs: Double?
+    private var pendingHoldFullBeats: Bool?
+    private(set) var msPerWhole: Double
     private(set) var position = -1
+    /// Display cursor: walks rest steps during a hold; otherwise `position`.
+    private(set) var walkPosition = -1
     private(set) var finished = false
-    private var played = Set<Int>()
+    private(set) var holding = false
+    private var together: TogetherGate
+    private var down: Set<Int> = []
     private(set) var mistakes: [FollowEvent] = []
     private(set) var correctSteps = 0
     private var missedSteps = Set<Int>()
+    /// Steps that already counted an `.apart` or `.short` this pass.
+    private var timingMistakes = Set<Int>()
+    /// Keys that were up when an apart step passed; a re-strike within the tolerance is ignored.
+    private var lateIgnore: Set<Int> = []
+    private var lateIgnoreUntil = -1.0
+    private var holdStartedAt = 0.0
+    private var holdMsPerWhole = 2000.0
+    private var gateMs = 0.0
+    private var keyNeedMs: [Int: Double] = [:]
+    private var holdOriginTime = 0.0
+    private var walkTarget = -1
+    /// Notes that outlast this step: midi → (origin step, score time they end).
+    private var spanning: [Int: (step: Int, end: Double)] = [:]
 
-    init(_ score: Score, _ hands: HandSelection, loop: Measures? = nil) {
+    init(_ score: Score, _ hands: HandSelection, loop: Measures? = nil, toleranceMs: Double = TimingTolerance.standard.toleranceMs, holdFullBeats: Bool = false, msPerWhole: Double = 2000) {
         self.score = score
         self.hands = hands
         self.loop = loop
+        self.toleranceMs = toleranceMs
+        self.holdFullBeats = holdFullBeats
+        self.msPerWhole = msPerWhole
+        together = TogetherGate(toleranceMs: toleranceMs)
         range = score.stepRange(loop)
         position = firstPlayable() ?? -1
+        walkPosition = position
         finished = position < 0
     }
 
-    var remaining: Set<Int> { position < 0 ? [] : expected(position).subtracting(played) }
+    /// Tempo may change mid-pass; the next hold reads this.
+    func setMsPerWhole(_ v: Double) { msPerWhole = v }
 
-    func expected(_ index: Int) -> Set<Int> { score.expected(score.steps[index], hands) }
+    /// Applied from the next step when a hold is running.
+    func setHoldFullBeats(_ v: Bool) {
+        if holding { pendingHoldFullBeats = v } else { holdFullBeats = v }
+    }
 
-    func onNoteOn(_ midi: Int) -> FollowEvent {
-        if finished { return .ignored }
+    func setToleranceMs(_ v: Double) {
+        if holding { pendingToleranceMs = v } else {
+            toleranceMs = v
+            together.toleranceMs = v
+        }
+    }
+
+    var cursor: Int { holding && walkPosition >= 0 ? walkPosition : position }
+
+    var remaining: Set<Int> { position < 0 || holding ? [] : expected(position).subtracting(together.played) }
+
+    func expected(_ index: Int) -> Set<Int> {
+        guard score.steps.indices.contains(index) else { return [] }
+        return score.expected(score.steps[index], hands)
+    }
+
+    /// Next student step after `position`, nil at the region end or a wrap.
+    func nextStudentStep() -> Int? { nextPlayable(position + 1) }
+
+    func onNoteOn(_ midi: Int, at: Double = 0) -> [FollowEvent] {
+        down.insert(midi)
+        if finished { return [.ignored] }
+        if at > lateIgnoreUntil + 1e-9 { lateIgnore.removeAll() }
+        if lateIgnore.contains(midi), at <= lateIgnoreUntil + 1e-9 { return [.ignored] }
+        if holding { return onHoldNoteOn(midi, at: at) }
+        return acceptKey(midi, at: at)
+    }
+
+    func onNoteOff(_ midi: Int, at: Double = 0) -> [FollowEvent] {
+        down.remove(midi)
+        together.release(midi)
+        if finished { return [checkSpanning(midi, at: at)] }
+        if holding {
+            if let need = keyNeedMs[midi], at + 1e-9 < holdStartedAt + need, !isStaccato(position, midi) {
+                return failShort(midi, at: at, feedNext: false)
+            }
+            return [checkSpanning(midi, at: at)]
+        }
+        return [checkSpanning(midi, at: at)]
+    }
+
+    /// Advances a hold and walks rest steps at tempo. Empty when nothing changed.
+    func tick(at: Double) -> [FollowEvent] {
+        if finished || !holding { return [] }
+        var out: [FollowEvent] = []
+        let nowTime = holdOriginTime + max(0, at - holdStartedAt) / holdMsPerWhole
+        let target = walkTarget
+        var walk = walkPosition
+        while target >= 0, walk + 1 < target, score.steps.indices.contains(walk + 1),
+              score.steps[walk + 1].time <= nowTime + 1e-9 {
+            walk += 1
+            walkPosition = walk
+            out.append(.walked(step: walk))
+        }
+        if at + 1e-9 >= holdStartedAt + gateMs {
+            out.append(contentsOf: finishHold(at: at))
+        }
+        return out
+    }
+
+    /// A hold cut off from outside: wait again on the struck step.
+    func cancelHold() {
+        guard holding else { return }
+        holding = false
+        walkPosition = position
+        walkTarget = -1
+        keyNeedMs.removeAll()
+        together.reset()
+        applyPendingSettings()
+    }
+
+    /// Moves to the next step as if it had been played; for a 跳过 button.
+    func skip() -> FollowEvent {
+        holding = false
+        walkPosition = position
+        together.reset()
+        keyNeedMs.removeAll()
+        lateIgnore.removeAll()
+        spanning.removeAll()
+        applyPendingSettings()
+        if !finished { missedSteps.insert(position) }
+        return finished ? .ignored : advance()
+    }
+
+    private func applyPendingSettings() {
+        if let v = pendingHoldFullBeats { holdFullBeats = v; pendingHoldFullBeats = nil }
+        if let v = pendingToleranceMs {
+            toleranceMs = v
+            together.toleranceMs = v
+            pendingToleranceMs = nil
+        }
+    }
+
+    private func acceptKey(_ midi: Int, at: Double) -> [FollowEvent] {
         let want = expected(position)
-        if !want.contains(midi), score.graces(score.steps[position], hands).contains(midi) { return .ignored }
+        if !want.contains(midi), score.graces(score.steps[position], hands).contains(midi) { return [.ignored] }
         if !want.contains(midi) {
             let e = FollowEvent.wrong(step: position, midi: midi)
             mistakes.append(e)
             missedSteps.insert(position)
-            return e
+            return [e]
         }
-        if !played.insert(midi).inserted { return .ignored }
-        if !played.isSuperset(of: want) { return .partial(step: position, remaining: want.subtracting(played)) }
-        if !missedSteps.contains(position) { correctSteps += 1 }
-        return advance()
+        together.press(midi, at: at)
+        if !together.allStruck(want) {
+            return [.partial(step: position, remaining: remaining)]
+        }
+        return decide(want, at: at)
     }
 
-    /// Moves to the next step as if it had been played; for a 跳过 button.
-    func skip() -> FollowEvent { finished ? .ignored : advance() }
+    /// Every expected key has been struck: judge togetherness once and pass the step.
+    private func decide(_ want: Set<Int>, at: Double) -> [FollowEvent] {
+        var out: [FollowEvent] = []
+        let ok = together.together(want)
+        let allDown = want.isSubset(of: together.held)
+        if !ok {
+            missedSteps.insert(position)
+            if timingMistakes.insert(position).inserted {
+                let e = FollowEvent.apart(step: position)
+                mistakes.append(e)
+                out.append(e)
+            }
+        }
+        if holdFullBeats && allDown {
+            out.append(beginHold(at: at))
+            return out
+        }
+        if !ok {
+            lateIgnore = want.subtracting(together.held)
+            lateIgnoreUntil = at + toleranceMs
+        }
+        out.append(advance())
+        return out
+    }
+
+    private func failShort(_ midi: Int, at: Double, feedNext: Bool) -> [FollowEvent] {
+        holding = false
+        walkPosition = position
+        walkTarget = -1
+        together.reset()
+        keyNeedMs.removeAll()
+        spanning = spanning.filter { $0.value.step != position }
+        missedSteps.insert(position)
+        applyPendingSettings()
+        var out: [FollowEvent] = [.cut(step: position)]
+        if timingMistakes.insert(position).inserted {
+            let e = FollowEvent.short(step: position, midi: midi)
+            mistakes.append(e)
+            out.append(e)
+        }
+        out.append(advance())
+        if feedNext { out.append(contentsOf: onNoteOn(midi, at: at)) }
+        return out
+    }
+
+    private func beginHold(at: Double) -> FollowEvent {
+        holding = true
+        holdStartedAt = at
+        holdMsPerWhole = msPerWhole
+        holdOriginTime = score.steps[position].time
+        walkPosition = position
+        walkTarget = nextPlayable(position + 1) ?? -1
+        let gate = gateWhole()
+        gateMs = gate * holdMsPerWhole
+        keyNeedMs.removeAll()
+        // Two voices can share a key: hold it for the longer note.
+        var dur: [Int: Double] = [:]
+        var stac: [Int: Bool] = [:]
+        for n in score.steps[position].notes where hands.includes(n.hand) && !n.tieContinuation && !n.grace {
+            dur[n.midi] = max(dur[n.midi] ?? 0, n.duration)
+            stac[n.midi] = (stac[n.midi] ?? true) && n.staccato
+        }
+        for (midi, duration) in dur {
+            let span = min(duration, gate)
+            let spanMs = span * holdMsPerWhole
+            keyNeedMs[midi] = stac[midi] == true ? 0 : max(spanMs / 2, spanMs - toleranceMs)
+            if duration > gate + 1e-9 {
+                spanning[midi] = (position, score.steps[position].time + duration)
+            }
+        }
+        together.reset()
+        return .holding(step: position)
+    }
+
+    private func onHoldNoteOn(_ midi: Int, at: Double) -> [FollowEvent] {
+        let nextKeys = nextExpected()
+        if nextKeys.contains(midi) {
+            let open = max(gateMs / 2, gateMs - toleranceMs)
+            if at + 1e-9 >= holdStartedAt + open {
+                var events = finishHold(at: at)
+                // The early key counts for the next step.
+                events.append(contentsOf: onNoteOn(midi, at: at))
+                return events
+            }
+            return failShort(midi, at: at, feedNext: true)
+        }
+        if expected(position).contains(midi) { return [.ignored] }
+        if score.graces(score.steps[position], hands).contains(midi) { return [.ignored] }
+        if let next = nextPlayable(position + 1) ?? (loop != nil ? firstPlayable() : nil),
+           score.graces(score.steps[next], hands).contains(midi) { return [.ignored] }
+        let e = FollowEvent.wrong(step: position, midi: midi)
+        mistakes.append(e)
+        missedSteps.insert(position)
+        return [e]
+    }
+
+    private func finishHold(at: Double) -> [FollowEvent] {
+        holding = false
+        keyNeedMs.removeAll()
+        walkTarget = -1
+        applyPendingSettings()
+        let from = position
+        countCorrect(from)
+        if let next = nextPlayable(from + 1) {
+            position = next
+            walkPosition = next
+            return [.advanced(from: from, to: next, wrapped: false)]
+        }
+        if loop != nil {
+            guard let first = firstPlayable() else {
+                finished = true
+                spanning.removeAll()
+                walkPosition = from
+                return [.finished(from: from)]
+            }
+            position = first
+            walkPosition = first
+            missedSteps.removeAll()
+            timingMistakes.removeAll()
+            lateIgnore.removeAll()
+            spanning.removeAll()
+            return [.advanced(from: from, to: position, wrapped: true)]
+        }
+        finished = true
+        spanning.removeAll()
+        walkPosition = from
+        return [.finished(from: from)]
+    }
+
+    private func countCorrect(_ from: Int) {
+        if !missedSteps.contains(from) { correctSteps += 1 }
+    }
+
+    private func checkSpanning(_ midi: Int, at: Double) -> FollowEvent {
+        guard let span = spanning[midi] else { return .ignored }
+        if down.contains(midi) { return .ignored }
+        // The same key may have to be struck again while the earlier note is still written.
+        if restrikeAllowed(midi, at: at) {
+            spanning.removeValue(forKey: midi)
+            return .ignored
+        }
+        let need = span.end - toleranceMs / max(msPerWhole, 1)
+        if scoreTime(at: at) + 1e-9 < need {
+            spanning.removeValue(forKey: midi)
+            missedSteps.insert(span.step)
+            let e: FollowEvent = holding ? .spanShort(step: span.step, midi: midi) : .short(step: span.step, midi: midi)
+            mistakes.append(e)
+            return e
+        }
+        spanning.removeValue(forKey: midi)
+        return .ignored
+    }
+
+    private func restrikeAllowed(_ midi: Int, at: Double) -> Bool {
+        if !holding { return expected(position).contains(midi) }
+        guard nextExpected().contains(midi) else { return false }
+        let open = max(gateMs / 2, gateMs - toleranceMs)
+        return at + 1e-9 >= holdStartedAt + open
+    }
+
+    private func scoreTime(at: Double) -> Double {
+        if holding { return holdOriginTime + max(0, at - holdStartedAt) / holdMsPerWhole }
+        guard position >= 0, score.steps.indices.contains(position) else { return 0 }
+        return score.steps[position].time
+    }
+
+    private func isStaccato(_ step: Int, _ midi: Int) -> Bool {
+        score.steps[step].notes.contains { $0.midi == midi && $0.staccato && hands.includes($0.hand) }
+    }
+
+    private func nextExpected() -> Set<Int> {
+        guard let n = nextPlayable(position + 1) else {
+            if loop != nil, let first = firstPlayable() { return expected(first) }
+            return []
+        }
+        return expected(n)
+    }
+
+    /// Whole notes from this step until the next student step, the region end, or this step's own notes.
+    private func gateWhole() -> Double {
+        let t0 = score.steps[position].time
+        if let next = nextPlayable(position + 1) { return max(0, score.steps[next].time - t0) }
+        if loop != nil { return max(0, score.span(loop).end - t0) }
+        let durs = score.steps[position].notes.filter { hands.includes($0.hand) && !$0.tieContinuation && !$0.grace }.map(\.duration)
+        return durs.max() ?? 0
+    }
 
     private func advance() -> FollowEvent {
         let from = position
-        played.removeAll()
+        together.reset()
+        applyPendingSettings()
+        countCorrect(from)
         if let next = nextPlayable(from + 1) {
             position = next
+            walkPosition = next
             return .advanced(from: from, to: next, wrapped: false)
         }
         if loop != nil {
-            guard let first = firstPlayable() else { finished = true; return .finished(from: from) }
+            guard let first = firstPlayable() else {
+                finished = true
+                spanning.removeAll()
+                return .finished(from: from)
+            }
             position = first
+            walkPosition = first
             missedSteps.removeAll()
+            timingMistakes.removeAll()
+            spanning.removeAll()
             return .advanced(from: from, to: position, wrapped: true)
         }
         finished = true
+        spanning.removeAll()
         return .finished(from: from)
     }
 
@@ -283,6 +650,7 @@ enum TempoEvent: Equatable {
     case wrong(step: Int, midi: Int)
     case missed(step: Int, midis: Set<Int>)
     case moved(step: Int)
+    case apart(step: Int)
 }
 
 /// 按速度跟弹: one pass over `region` (inclusive measures, or the whole score) following the
@@ -384,6 +752,8 @@ final class ElasticFollower {
     private var pending: [Set<Int>]
     private var stalledSteps = Set<Int>()
     private var stalledAt = -1
+    /// Strike times stay with the step they were played for.
+    private var stepTogether: [TogetherGate]
 
     private(set) var virtualElapsed = 0.0
     private(set) var cursor = -1
@@ -402,6 +772,7 @@ final class ElasticFollower {
         steps = score.stepsIn(region)
         tolerance = toleranceMs / msPerWhole
         pending = steps.map { score.expected($0, hands) }
+        stepTogether = steps.map { _ in TogetherGate(toleranceMs: toleranceMs) }
     }
 
     var stalled: Bool { stalledAt >= 0 && pending.indices.contains(stalledAt) && !pending[stalledAt].isEmpty }
@@ -431,14 +802,15 @@ final class ElasticFollower {
         return out
     }
 
-    func onNoteOn(_ midi: Int) -> TempoEvent? {
-        if steps.isEmpty || finished { return nil }
+    func onNoteOff(_ midi: Int) {
+        for i in stepTogether.indices { stepTogether[i].release(midi) }
+    }
+
+    func onNoteOn(_ midi: Int, at: Double = 0) -> [TempoEvent] {
+        if steps.isEmpty || finished { return [] }
         let activeStall = stalled ? stalledAt : -1
-        if activeStall >= 0, pending[activeStall].contains(midi) {
-            pending[activeStall].remove(midi)
-            hits += 1
-            if pending[activeStall].isEmpty { stalledAt = -1 }
-            return .hit(step: steps[activeStall].index, midi: midi, deviationMs: toleranceMs * 0.85)
+        if activeStall >= 0, score.expected(steps[activeStall], hands).contains(midi) {
+            return strikeStalled(midi, at: at, step: activeStall, deviationMs: toleranceMs * 0.85)
         }
         var best = -1
         var bestDist = Double.greatestFiniteMagnitude
@@ -447,15 +819,45 @@ final class ElasticFollower {
             if d <= tolerance + 1e-9, pending[i].contains(midi), d < bestDist { best = i; bestDist = d }
         }
         if best >= 0 {
+            stepTogether[best].press(midi, at: at)
             pending[best].remove(midi)
             hits += 1
-            if best == stalledAt, pending[best].isEmpty { stalledAt = -1 }
-            return .hit(step: steps[best].index, midi: midi, deviationMs: (virtualElapsed - (steps[best].time - regionStart)) * msPerWhole)
+            if pending[best].isEmpty {
+                stepTogether[best].reset()
+                if best == stalledAt { stalledAt = -1 }
+            }
+            return [.hit(step: steps[best].index, midi: midi, deviationMs: (virtualElapsed - (steps[best].time - regionStart)) * msPerWhole)]
         }
-        if steps.contains(where: { abs($0.time - regionStart - virtualElapsed) <= tolerance + 1e-9 && score.graces($0, hands).contains(midi) }) { return nil }
+        // Already counted for the open step: renew the strike, do not count again.
+        if let earliest = pending.firstIndex(where: { !$0.isEmpty }),
+           score.expected(steps[earliest], hands).contains(midi),
+           !pending[earliest].contains(midi) {
+            stepTogether[earliest].press(midi, at: at)
+            return []
+        }
+        if steps.contains(where: { abs($0.time - regionStart - virtualElapsed) <= tolerance + 1e-9 && score.graces($0, hands).contains(midi) }) { return [] }
         let near = activeStall >= 0 ? activeStall : max(0, steps.lastIndex { $0.time - regionStart <= virtualElapsed + tolerance } ?? -1)
         wrongs += 1
-        return .wrong(step: steps[near].index, midi: midi)
+        return [.wrong(step: steps[near].index, midi: midi)]
+    }
+
+    private func strikeStalled(_ midi: Int, at: Double, step: Int, deviationMs: Double) -> [TempoEvent] {
+        let want = score.expected(steps[step], hands)
+        stepTogether[step].press(midi, at: at)
+        var out: [TempoEvent] = []
+        if pending[step].contains(midi) {
+            pending[step].remove(midi)
+            hits += 1
+            out.append(.hit(step: steps[step].index, midi: midi, deviationMs: deviationMs))
+        }
+        if !pending[step].isEmpty { return out }
+        if !stepTogether[step].together(want) {
+            wrongs += 1
+            out.append(.apart(step: steps[step].index))
+        }
+        stalledAt = -1
+        stepTogether[step].reset()
+        return out
     }
 }
 

@@ -239,6 +239,18 @@ struct ScoreWebParseTests {
         #expect(try ScoreJSON.parse(json).score.steps[0].notes.map(\.slur) == [true, false, false])
     }
 
+    @Test func parsesStaccatoFlagWithFalseDefault() throws {
+        let json = """
+        {"title": "stac", "end": 1.0, "measures": 1, "steps": [
+          {"measure": 0, "time": 0, "notes": [
+            {"midi": 60, "hand": "R", "dur": 0.25, "stac": true},
+            {"midi": 64, "hand": "R", "dur": 0.25}
+          ]}
+        ]}
+        """
+        #expect(try ScoreJSON.parse(json).score.steps[0].notes.map(\.staccato) == [true, false])
+    }
+
     @Test func handsPlanStateHasExpectedLifecycleEntries() {
         #expect(PlanState.allCases == [.idle, .planning, .ready, .failed])
     }
