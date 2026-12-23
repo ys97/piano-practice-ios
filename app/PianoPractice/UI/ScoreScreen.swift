@@ -437,16 +437,13 @@ final class ScoreModel: ObservableObject {
             if loopOn { rebuild() } else { loopOn = true }
             return
         }
+        // First tap selects that single measure right away: the heatmap outlines it and the
+        // cursor sits on it, so the picked measure is always visible before the second tap.
         rangeStart = m
-        if followMode == .wait {
-            jumpMeasure = m
-            rebuild()
-        } else {
-            loopLo = m
-            loopHi = m
-            jumpMeasure = m
-            if loopOn { rebuild() } else { loopOn = true }
-        }
+        loopLo = m
+        loopHi = m
+        jumpMeasure = m
+        if loopOn { rebuild() } else { loopOn = true }
     }
 
     // MARK: - Activities
