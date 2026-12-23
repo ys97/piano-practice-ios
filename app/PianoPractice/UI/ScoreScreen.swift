@@ -540,8 +540,9 @@ final class ScoreModel: ObservableObject {
     // MARK: - Measure taps
 
     /// Tap a measure: the first tap picks the start, the second one loops the span between them.
-    /// Any tap once a range is set clears it. Every tap puts the cursor on the tapped measure;
-    /// selection stays silent so the status line is not cluttered with prompts.
+    /// Any tap once a range is set clears it. The first tap puts the cursor on that measure;
+    /// completing a range starts at its first measure regardless of tap order, so the loop
+    /// always plays from the beginning. Selection stays silent.
     func measureTap(_ raw: Int) {
         guard loaded != nil, measures > 1, activity != .demo, activity != .replay else { return }
         let m = min(max(0, measures - 1), max(0, raw))
@@ -564,9 +565,10 @@ final class ScoreModel: ObservableObject {
             }
             let lo = min(a, m), hi = max(a, m)
             rangeStart = lo
+            // No jump here: the range's own start is where the loop should begin,
+            // whichever endpoint was tapped first.
             setLoop(lo, hi)
-            jumpMeasure = m
-            if loopOn { rebuild() } else { loopOn = true }
+            if !loopOn { loopOn = true }
             return
         }
         // First tap selects that single measure right away: the heatmap outlines it and the
