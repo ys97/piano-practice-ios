@@ -154,6 +154,9 @@ struct MetronomeScreen: View {
                     .sharedBackgroundVisibility(.hidden)
                 toggleItem
                     // The last to leave a bar too narrow for everything.
+#if compiler(>=6.4)
+                    .visibilityPriority(.high)
+#endif
                 optionsItem
                 SharedToolbar(state: state)
             }

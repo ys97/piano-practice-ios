@@ -31,6 +31,7 @@ final class ScoreModel: ObservableObject {
         didSet {
             jumpMeasure = nil
             rangeStart = nil
+            tapRangeSet = false
             rebuild()
         }
     }
@@ -53,6 +54,9 @@ final class ScoreModel: ObservableObject {
     private var jumpMeasure: Int?
     /// The first measure tapped for a loop; the next tap on another measure sets the range.
     private var rangeStart: Int?
+    /// True after two taps have set a range. The next tap then clears that range.
+    /// A range from the loop switch is not a tap range, so the next tap starts a new selection.
+    private var tapRangeSet = false
     /// Set while `setLoaded` swaps the score, so resetting `loopOn` does not rebuild mid-swap.
     private var swappingScore = false
     /// A cancelled loop leaves the cursor where it is and keeps the pass's marks.
@@ -128,6 +132,8 @@ final class ScoreModel: ObservableObject {
     /// where it is: cancelling a selection is not a fresh start of the piece.
     func setLoopOn(_ on: Bool) {
         if on {
+            rangeStart = nil
+            tapRangeSet = false
             loopOn = true
         } else if loopOn {
             let at = followMode == .wait ? (measureNow ?? loopLo) : loopLo
@@ -139,6 +145,7 @@ final class ScoreModel: ObservableObject {
     private func cancelLoop(leaveAt measure: Int) {
         guard loopOn else { return }
         rangeStart = nil
+        tapRangeSet = false
         jumpMeasure = min(max(0, measure), max(0, measures - 1))
         keepMarksNextRebuild = true
         loopOn = false
@@ -225,6 +232,7 @@ final class ScoreModel: ObservableObject {
         loopHi = min(3, l.score.measureCount - 1)
         jumpMeasure = nil
         rangeStart = nil
+        tapRangeSet = false
         keepMarksNextRebuild = false
         loadRobot()
         rebuild()
@@ -534,6 +542,7 @@ final class ScoreModel: ObservableObject {
         loopLo = m
         loopHi = m
         rangeStart = m
+        tapRangeSet = false
         if loopOn { rebuild() } else { loopOn = true }
     }
 
@@ -544,15 +553,16 @@ final class ScoreModel: ObservableObject {
     /// completing a range starts at its first measure regardless of tap order, so the loop
     /// always plays from the beginning. Selection stays silent.
     func measureTap(_ raw: Int) {
-        guard loaded != nil, measures > 1, activity != .demo, activity != .replay else { return }
+        // 等待 stays idle, so its taps still land. A running 按速度 or 弹性 pass does not.
+        guard loaded != nil, measures > 1, activity == .idle else { return }
         let m = min(max(0, measures - 1), max(0, raw))
         status = ""
         nextStatus = ""
-        if loopOn && loopLo < loopHi {
+        if tapRangeSet && loopOn && loopLo < loopHi {
             cancelLoop(leaveAt: m)
             return
         }
-        if let a = rangeStart ?? (loopOn ? loopLo : nil) {
+        if let a = rangeStart {
             if a == m {
                 rangeStart = nil
                 if loopOn {
@@ -568,12 +578,14 @@ final class ScoreModel: ObservableObject {
             // No jump here: the range's own start is where the loop should begin,
             // whichever endpoint was tapped first.
             setLoop(lo, hi)
+            tapRangeSet = lo < hi
             if !loopOn { loopOn = true }
             return
         }
         // First tap selects that single measure right away: the heatmap outlines it and the
         // cursor sits on it, so the picked measure is always visible before the second tap.
         rangeStart = m
+        tapRangeSet = false
         loopLo = m
         loopHi = m
         jumpMeasure = m
@@ -1012,7 +1024,7 @@ struct ScoreScreen: View {
                     .accessibilityIdentifier("score_progress")
             }
             if m.loopOn && m.measures > 1 {
-                SoftButton("循环 \(m.loopLo + 1)–\(m.loopHi + 1) ×", enabled: m.activity != .demo && m.activity != .replay) { m.setLoopOn(false) }
+                SoftButton("循环 \(m.loopLo + 1)–\(m.loopHi + 1) ×", enabled: !m.busy) { m.setLoopOn(false) }
                     .accessibilityIdentifier("loop_pill")
             }
             if let c = nextCourse, !m.busy {
@@ -1049,14 +1061,23 @@ struct ScoreScreen: View {
         if #available(iOS 27, *) {
             page.toolbar {
                 pieceItem
+#if compiler(>=6.4)
+                    .visibilityPriority(.high)
+#endif
                 if let c = m.piece?.course, !compact { courseItems(c) }
                 speedItem
                 // On a bar too narrow for everything, the system moves items into 更多, lowest priority first.
                 if !m.busy {
                     demoItem
+#if compiler(>=6.4)
+                        .visibilityPriority(.low)
+#endif
                 }
                 // The page's one main action, always in the same corner.
                 mainItem
+#if compiler(>=6.4)
+                    .visibilityPriority(.high)
+#endif
                 optionsItem
                 SharedToolbar(state: state)
             }
@@ -1230,11 +1251,11 @@ struct ScoreScreen: View {
                 Toggle(isOn: Binding(get: { m.loopOn }, set: { m.setLoopOn($0) })) {
                     RowLabel("循环小节", summary: m.loopOn && m.measures > 1 ? "第 \(m.loopLo + 1) – \(m.loopHi + 1) 小节" : nil)
                 }
-                .disabled(m.measures <= 1 || m.activity == .demo || m.activity == .replay)
+                .disabled(m.measures <= 1 || m.busy)
                 if m.loopOn && m.measures > 1 {
                     VStack(alignment: .leading) {
                         Text("拖动选择要循环的小节").font(size: 14).foregroundStyle(.secondary)
-                        RangeSlider(lower: Double(m.loopLo), upper: Double(m.loopHi), bounds: 0...Double(m.measures - 1), enabled: m.activity != .demo && m.activity != .replay) { lo, hi in
+                        RangeSlider(lower: Double(m.loopLo), upper: Double(m.loopHi), bounds: 0...Double(m.measures - 1), enabled: !m.busy) { lo, hi in
                             m.setLoop(Int(lo.rounded()), Int(hi.rounded()))
                         }
                     }

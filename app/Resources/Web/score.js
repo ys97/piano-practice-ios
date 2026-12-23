@@ -48,20 +48,10 @@ async function loadScore() {
     clearMarks();
     await osmd.load(xml);
     osmd.zoom = Number(Android.zoom()) || 1.0;
-    // Extract with every part visible: hiding the teacher part makes OSMD leave its notes
-    // out of NotesUnderCursor(), and the app would then think this piece has no teacher at all.
-    const wantTeacher = teacherVisible;
-    teacherVisible = true;
     applyTeacherVisibility();
     osmd.render();
     osmd.cursor.show();
-    const data = extract();
-    if (!wantTeacher) {
-      teacherVisible = false;
-      applyTeacherVisibility();
-      rerender();
-    }
-    Android.onLoaded(JSON.stringify(data));
+    Android.onLoaded(JSON.stringify(extract()));
   } catch (e) {
     report(e);
   }
@@ -363,13 +353,41 @@ function setTheme(t) {
   if (osmd.Sheet) rerender();
 }
 
-// OSMD already puts the measure index on every rendered SVG group:
-//   g.vf-measure#osmd-m<measure>-<staff>   (notes, stems, barlines)
-//   g.osmd-staffline#osmd-staffline<staff>-<measure>  (staff lines)
-//   g.osmd-measure-number  (the printed number above the staff)
-// Reading the element under the finger is exact; the old geometry estimate
-// (10 * zoom, page origins, 28/36px cutoffs) missed printed numbers and taps
-// next to them, so a tap on "3" was dropped or landed on measure 2.
+// OSMD measure groups are g.vf-measure#osmd-m<index>-<staff>. Extra graphical
+// measures (when OSMD draws them) use osmd-m<index>x-<staff>. Printed numbers
+// sit on the SVG root, and a pickup score prints the XML number, so the label
+// is looked up on SourceMeasures rather than treated as index + 1.
+function measureIndexFromId(id) {
+  const hit = /^osmd-m(\d+)x?-/.exec(id || "");
+  return hit ? Number(hit[1]) : -1;
+}
+
+function measureIndexForPrinted(printed, clientX, clientY) {
+  if (!Number.isFinite(printed) || !osmd || !osmd.Sheet) return -1;
+  const measures = osmd.Sheet.SourceMeasures || [];
+  const hits = [];
+  for (let i = 0; i < measures.length; i++) {
+    const src = measures[i];
+    const n = src.getPrintedMeasureNumber ? src.getPrintedMeasureNumber() : src.MeasureNumber;
+    if (n === printed) hits.push(i);
+  }
+  if (hits.length === 1) return hits[0];
+  if (!hits.length) return -1;
+  let best = hits[0];
+  let bestDist = Infinity;
+  for (const i of hits) {
+    for (const g of document.querySelectorAll('g.vf-measure[id^="osmd-m' + i + '"]')) {
+      if (measureIndexFromId(g.getAttribute("id") || "") !== i) continue;
+      const r = g.getBoundingClientRect();
+      const dx = clientX < r.left ? r.left - clientX : clientX > r.right ? clientX - r.right : 0;
+      const dy = clientY < r.top ? r.top - clientY : clientY > r.bottom ? clientY - r.bottom : 0;
+      const d = Math.hypot(dx, dy);
+      if (d < bestDist) { bestDist = d; best = i; }
+    }
+  }
+  return best;
+}
+
 function measureAtPoint(clientX, clientY) {
   let el = document.elementFromPoint(clientX, clientY);
   while (el && el.tagName) {
@@ -377,21 +395,19 @@ function measureAtPoint(clientX, clientY) {
     const id = el.getAttribute && el.getAttribute("id") || "";
     if (cls.includes("osmd-measure-number")) {
       const n = parseInt((el.textContent || "").replace(/[^0-9]/g, ""), 10);
-      if (Number.isFinite(n)) return n - 1;
+      const idx = measureIndexForPrinted(n, clientX, clientY);
+      if (idx >= 0) return idx;
     }
-    let hit = /^osmd-m(\d+)-/.exec(id);
-    if (hit) return Number(hit[1]);
-    hit = /^osmd-staffline\d+-(\d+)$/.exec(id);
-    if (hit) return Number(hit[1]);
+    const fromId = measureIndexFromId(id);
+    if (fromId >= 0) return fromId;
     el = el.parentElement;
   }
   // Tap in the white space between staves: closest rendered measure box.
   let best = -1;
   let bestDist = Infinity;
   for (const g of document.querySelectorAll('g.vf-measure[id^="osmd-m"]')) {
-    const hit = /^osmd-m(\d+)-/.exec(g.getAttribute("id") || "");
-    if (!hit) continue;
-    const m = Number(hit[1]);
+    const m = measureIndexFromId(g.getAttribute("id") || "");
+    if (m < 0) continue;
     const r = g.getBoundingClientRect();
     if (r.width === 0 || r.height === 0) continue;
     if (clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom) return m;

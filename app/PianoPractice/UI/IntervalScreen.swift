@@ -198,9 +198,18 @@ struct IntervalScreen: View {
         if #available(iOS 27, *) {
             page.toolbar {
                 modeItem
+#if compiler(>=6.4)
+                    .visibilityPriority(.high)
+#endif
                 // On a bar too narrow for everything, the system moves items into 更多, lowest priority first.
                 listenItem
+#if compiler(>=6.4)
+                    .visibilityPriority(.low)
+#endif
                 nextItem
+#if compiler(>=6.4)
+                    .visibilityPriority(.high)
+#endif
                 optionsItem
                 SharedToolbar(state: state)
             }
