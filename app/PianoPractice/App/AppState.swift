@@ -34,17 +34,17 @@ struct Settings: Equatable, Sendable {
     var otherHandVolume = 80
     var otherHandMuted = false
     var teacherVolume = 70
-    var teacherMuted = false
-    var showTeacher = true
+    var teacherSound = false
+    var teacherShown = false
     var showHands = true
     var handsPlace = HandsPlace()
     var pass = PassCriteria()
     var scoreZoom = 100
     var timingTolerance = TimingTolerance.standard
-    var checkDuration = false
+    var checkDuration = true
 
     var mix: Mix {
-        Mix(student: 1, otherHand: otherHandMuted ? 0 : Float(otherHandVolume) / 100, teacher: teacherMuted ? 0 : Float(teacherVolume) / 100)
+        Mix(student: 1, otherHand: otherHandMuted ? 0 : Float(otherHandVolume) / 100, teacher: teacherSound ? Float(teacherVolume) / 100 : 0)
     }
 }
 
@@ -97,7 +97,7 @@ final class AppState: ObservableObject {
     // Retained across tab switches so OSMD does not reload on tab re-entry.
     private(set) lazy var scoreWeb: ScoreWeb = {
         let w = ScoreWeb()
-        w.setTeacherVisible(settings.showTeacher)
+        w.setTeacherVisible(settings.teacherShown)
         w.setZoom(Double(settings.scoreZoom) / 100)
         return w
     }()
@@ -242,7 +242,8 @@ final class AppState: ObservableObject {
     // MARK: - Lifecycle
 
     func onForeground() {
-        audio.start()
+        // The unit-test host loads XCTest into the app; starting AVAudioSession then deadlocks on a machine with no output.
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil { audio.start() }
         // UI tests play the on-screen keys; a keyboard plugged into the test machine would hide them on a phone.
         if !TestMode.isOn { midi.start() }
     }
@@ -308,8 +309,8 @@ final class AppState: ObservableObject {
         p.set(s.otherHandVolume, forKey: "otherHandVolume")
         p.set(s.otherHandMuted, forKey: "otherHandMuted")
         p.set(s.teacherVolume, forKey: "teacherVolume")
-        p.set(s.teacherMuted, forKey: "teacherMuted")
-        p.set(s.showTeacher, forKey: "showTeacher")
+        p.set(s.teacherSound, forKey: "teacherSound")
+        p.set(s.teacherShown, forKey: "teacherShown")
         p.set(s.showHands, forKey: "showHands")
         p.set(s.handsPlace.x, forKey: "handsX")
         p.set(s.handsPlace.y, forKey: "handsY")
@@ -319,7 +320,7 @@ final class AppState: ObservableObject {
         p.set(s.pass.score, forKey: "passScore")
         p.set(s.scoreZoom, forKey: "scoreZoom")
         p.set(s.timingTolerance.rawValue, forKey: "timingTolerance")
-        p.set(s.checkDuration, forKey: "checkDuration")
+        p.set(s.checkDuration, forKey: "holdFullBeats")
     }
 
     private static func loadSettings(_ p: UserDefaults) -> Settings {
@@ -338,14 +339,14 @@ final class AppState: ObservableObject {
         s.otherHandVolume = int("otherHandVolume", d.otherHandVolume)
         s.otherHandMuted = bool("otherHandMuted", d.otherHandMuted)
         s.teacherVolume = int("teacherVolume", d.teacherVolume)
-        s.teacherMuted = bool("teacherMuted", d.teacherMuted)
-        s.showTeacher = bool("showTeacher", d.showTeacher)
+        s.teacherSound = bool("teacherSound", d.teacherSound)
+        s.teacherShown = bool("teacherShown", d.teacherShown)
         s.showHands = bool("showHands", d.showHands)
         s.handsPlace = HandsPlace(x: float("handsX", d.handsPlace.x), y: float("handsY", d.handsPlace.y), dock: int("handsDock", d.handsPlace.dock))
         s.pass = PassCriteria(requireBothHands: bool("passBothHands", d.pass.requireBothHands), percent: int("passPercent", d.pass.percent), score: int("passScore", d.pass.score))
         s.scoreZoom = min(140, max(80, int("scoreZoom", d.scoreZoom)))
         s.timingTolerance = p.string(forKey: "timingTolerance").flatMap(TimingTolerance.init(rawValue:)) ?? d.timingTolerance
-        s.checkDuration = bool("checkDuration", d.checkDuration)
+        s.checkDuration = bool("holdFullBeats", d.checkDuration)
         return s
     }
 }

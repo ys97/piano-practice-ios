@@ -49,7 +49,16 @@ final class ScoreModel: ObservableObject {
     private var recorder: Recorder?
     private var holdChecker: HoldChecker?
     private var task: Task<Void, Never>?
+    private var holdTask: Task<Void, Never>?
     private var loadingXml: String?
+    /// Steps whose hits have already been counted this pass.
+    private var scoredSteps = Set<Int>()
+    /// The held step already started its accompaniment.
+    private var holdAccompanied = false
+    /// Step whose 短了 / 没同时按 stays on the status line until the next step passes.
+    private var timingStatusStep: Int?
+    /// Skip is advancing; the skipped step was not played.
+    private var skipping = false
 
     init(state: AppState) {
         self.state = state
@@ -66,7 +75,7 @@ final class ScoreModel: ObservableObject {
     /// The measure the wait-mode cursor is in.
     var measureNow: Int? {
         guard followMode == .wait, let f = follower, let l = loaded else { return nil }
-        return l.score.steps[safe: f.position]?.measure ?? (f.finished ? l.score.steps.last?.measure : nil)
+        return l.score.steps[safe: f.cursor]?.measure ?? (f.finished ? l.score.steps.last?.measure : nil)
     }
     var record: PieceRecord { pieceKey.map(state.store.piece) ?? PieceRecord() }
     var beatUnit: Int { loaded?.score.beatUnit ?? 4 }
@@ -79,10 +88,19 @@ final class ScoreModel: ObservableObject {
     var bpm: Int { chosenPercent.map { min(300, max(20, Int((Double(targetBpm) * $0 / 100).rounded()))) } ?? scale.slow }
     var msPerWhole: Double { 60_000 / Double(bpm) * Double(beatUnit) }
 
+    /// 按足拍数 and 判定松紧度 apply from the next wait-mode step, without restarting the pass.
+    func followSettingsChanged() {
+        guard followMode == .wait, let f = follower else { return }
+        let s = state.settings
+        f.setHoldFullBeats(s.checkDuration)
+        f.setToleranceMs(s.timingTolerance.toleranceMs)
+    }
+
     func setBpm(_ b: Int) {
         let p = 100 * Double(b) / Double(targetBpm)
         chosenPercent = p
         if let pieceKey { state.store.setTempoPercent(pieceKey, p) }
+        follower?.setMsPerWhole(msPerWhole)
     }
 
     func setLoop(_ lo: Int, _ hi: Int) {
@@ -110,6 +128,7 @@ final class ScoreModel: ObservableObject {
     }
 
     func detach() {
+        cancelHoldClock()
         setActivity(.idle)
         // The model outlives the page; the hands and their planning do not.
         robot = nil
@@ -202,8 +221,13 @@ final class ScoreModel: ObservableObject {
     /// A fresh pass: what Android rebuilds whenever the score, hands, loop, mode or restart changes.
     func rebuild() {
         let l = loaded
+        cancelHoldClock()
+        scoredSteps.removeAll()
+        holdAccompanied = false
+        timingStatusStep = nil
         follower = l.map { l in
-            let wf = WaitFollower(l.score, hands, loop: loop)
+            let s = state.settings
+            let wf = WaitFollower(l.score, hands, loop: loop, toleranceMs: s.timingTolerance.toleranceMs, holdFullBeats: s.checkDuration, msPerWhole: msPerWhole)
             if let jm = jumpMeasure, followMode == .wait, loop.map({ $0.contains(jm) }) ?? true {
                 var guardCount = 0
                 while !wf.finished, l.score.steps[wf.position].measure < jm, guardCount < l.score.steps.count {
@@ -247,6 +271,17 @@ final class ScoreModel: ObservableObject {
         scorer = followMode == .wait ? PassScorer(l.score, hands, loop, timed: false) : nil
         recorder = nil
         holdChecker = nil
+        scoredSteps.removeAll()
+        holdAccompanied = false
+        timingStatusStep = nil
+    }
+
+    /// A wait-mode pass starts 300 ms before the first key, with the cursor already on `step`.
+    private func beginWaitRecording(_ nanos: Int64, step: Int, midi: Int?, velocity: Int) {
+        let r = Recorder(nanos - 300_000_000)
+        r.cursor(nanos - 300_000_000, step)
+        if let midi { r.on(nanos, midi, velocity) }
+        recorder = r
     }
 
     /// Saves the pass, applies the speed ladder and reports the result.
@@ -294,43 +329,127 @@ final class ScoreModel: ObservableObject {
         }
     }
 
-    private func onFollow(_ r: FollowEvent, _ midi: Int?, _ nanos: Int64) {
+    private func scoreStepOnce(_ step: Int) {
+        guard scoredSteps.insert(step).inserted, let f = follower else { return }
+        for _ in f.expected(step) { scorer?.hit() }
+    }
+
+    private func stopHoldTask() {
+        holdTask?.cancel()
+        holdTask = nil
+    }
+
+    private func cancelHoldClock() {
+        stopHoldTask()
+        follower?.cancelHold()
+    }
+
+    private func startHoldClock() {
+        stopHoldTask()
+        holdTask = Task { [weak self] in
+            while let self, await self.frame() {
+                guard let f = self.follower, f.holding else { return }
+                let now = HostClock.now()
+                let events = f.tick(at: Double(now) / 1e6)
+                if !events.isEmpty {
+                    for e in events { self.onFollow(e, nil, now, 0) }
+                }
+            }
+        }
+    }
+
+    /// Stops the sounding accompaniment. Leaves a hold the follower has already started on the next step.
+    private func haltAccompaniment(_ nanos: Int64) {
+        state.player.stopAll()
+        recorder?.cutAppNotes(nanos)
+        stopHoldTask()
+    }
+
+    private var timingStatusVisible: Bool { status == "短了" || status == "没同时按" }
+
+    private func onFollow(_ r: FollowEvent, _ midi: Int?, _ nanos: Int64, _ velocity: Int, wrapKeyToNewPass: Bool = false) {
         guard let f = follower else { return }
         let hit = hex["correct"]!
         switch r {
         case let .partial(step, _):
             if let midi { web.color(step, [midi], hit) }
-            scorer?.hit()
             wrongKey = nil
+        case let .holding(step):
+            web.color(step, f.expected(step), hit)
+            accompanyHold(step, nanos)
+            holdAccompanied = true
+            if !timingStatusVisible { status = "按住" }
+            startHoldClock()
+            wrongKey = nil
+        case .cut:
+            haltAccompaniment(nanos)
+            holdAccompanied = false
         case let .advanced(from, to, wrapped):
-            if let midi {
-                web.color(from, [midi], hit)
-                scorer?.hit()
-            }
-            accompanyWait(from, wrapped ? nil : to, nanos)
+            if !skipping { web.color(from, f.expected(from), hit) }
+            scoreStepOnce(from)
+            // A hold already started this step's accompaniment; a later setting change must not play it again.
+            if !holdAccompanied && follower?.holdFullBeats != true { accompanyWait(from, wrapped ? nil : to, nanos) }
+            holdAccompanied = false
             web.gotoStep(to)
-            recorder?.cursor(nanos, to)
+            if !wrapped { recorder?.cursor(nanos, to) }
+            stopHoldTask()
+            if follower?.holding == true { startHoldClock() }
+            if timingStatusStep == from {
+                // Keep 短了 / 没同时按 until the next step passes.
+            } else if timingStatusVisible {
+                timingStatusStep = nil
+                status = ""
+            } else {
+                status = ""
+            }
             if wrapped {
                 finishPass(strictTempo: false, nanos)
                 newWaitPass()
+                scoredSteps.removeAll()
                 web.clearMarks()
+                // Early-window wrap key, or an early wrap key after a short, starts the new pass.
+                if wrapKeyToNewPass {
+                    beginWaitRecording(nanos, step: to, midi: midi, velocity: velocity)
+                }
                 status += "\n从第 \((loop?.lowerBound ?? 0) + 1) 小节再来一遍"
-            } else if midi != nil {
-                status = ""
             }
             wrongKey = nil
+        case let .walked(step):
+            web.gotoStep(step)
+            recorder?.cursor(nanos, step)
         case let .wrong(step, m):
             web.color(step, f.expected(step), hex["wrong"]!)
             web.tag(step, "wrong", "✗" + label(m))
             scorer?.wrong(step)
             wrongKey = m
-            status = "错音 \(label(m))，应弹 \(f.remaining.sorted().map(label).joined(separator: " "))"
+            let want = f.remaining.sorted().map(label).joined(separator: " ")
+            status = want.isEmpty ? "错音 \(label(m))" : "错音 \(label(m))，应弹 \(want)"
+        case let .apart(step):
+            web.color(step, f.expected(step), hit)
+            web.tag(step, "wrong", "没同时按")
+            scorer?.wrong(step)
+            status = "没同时按"
+            timingStatusStep = step
+            wrongKey = nil
+        case let .short(step, m):
+            web.color(step, f.expected(step), hit)
+            web.tag(step, "wrong", "短了")
+            scorer?.wrong(step)
+            status = "短了"
+            timingStatusStep = step
+            wrongKey = m
+        case let .spanShort(step, m):
+            web.tag(step, "wrong", "短了")
+            scorer?.wrong(step)
+            status = "短了"
+            timingStatusStep = step
+            wrongKey = m
         case let .finished(from):
-            if let midi {
-                web.color(from, [midi], hit)
-                scorer?.hit()
-            }
-            accompanyWait(from, nil, nanos)
+            if !skipping { web.color(from, f.expected(from), hit) }
+            scoreStepOnce(from)
+            if !holdAccompanied && follower?.holdFullBeats != true { accompanyWait(from, nil, nanos) }
+            holdAccompanied = false
+            stopHoldTask()
             finishPass(strictTempo: false, nanos)
             wrongKey = nil
         case .ignored: break
@@ -339,10 +458,23 @@ final class ScoreModel: ObservableObject {
         previewRobot()
     }
 
+    /// Wait-mode accompaniment for the step whose hold just began, through to the next student step.
+    private func accompanyHold(_ from: Int, _ nanos: Int64) {
+        guard let l = loaded, let f = follower else { return }
+        accompanyWait(from, f.nextStudentStep(), nanos)
+    }
+
     func skip() {
         guard let f = follower else { return }
-        if !f.finished { scorer?.missed(f.position, f.remaining.count) }
-        onFollow(f.skip(), nil, HostClock.now())
+        cancelHoldClock()
+        if !f.finished {
+            let step = f.position
+            scorer?.missed(step, f.expected(step).count)
+            scoredSteps.insert(step)
+        }
+        skipping = true
+        onFollow(f.skip(), nil, HostClock.now(), 0)
+        skipping = false
     }
 
     func hardSpot() {
@@ -410,6 +542,7 @@ final class ScoreModel: ObservableObject {
     func setActivity(_ a: Activity, replay: [RecEvent]? = nil) {
         task?.cancel()
         task = nil
+        cancelHoldClock()
         activity = a
         switch a {
         case .idle:
@@ -636,6 +769,12 @@ final class ScoreModel: ObservableObject {
         switch e {
         case let .noteOff(midi, time, _):
             recorder?.off(time, midi)
+            if followMode == .wait, activity != .demo, activity != .replay, let f = follower {
+                let events = f.onNoteOff(midi, at: Double(time) / 1e6)
+                for e in events { onFollow(e, midi, time, 0) }
+            } else if followMode == .elastic {
+                elastic?.onNoteOff(midi)
+            }
             if activity == .run && followMode != .wait, let early = holdChecker?.onNoteOff(midi, Double(time) / 1e6) {
                 status = "长音松早了 \(label(early.midi))"
                 version += 1
@@ -646,7 +785,7 @@ final class ScoreModel: ObservableObject {
         case let .noteOn(midi, velocity, time, _):
             if followMode != .wait {
                 guard activity == .run else { return }
-                let r: TempoEvent?
+                let events: [TempoEvent]
                 if followMode == .tempo {
                     guard let tf = tempo else { return }
                     let count = l.score.beatsIn(l.score.firstMeasure(loop))
@@ -654,37 +793,51 @@ final class ScoreModel: ObservableObject {
                     let beats = pos - Double(count)
                     if beats < -0.5 { return }
                     recorder?.on(time, midi, velocity)
-                    r = tf.onNoteOn(midi, beats / Double(l.score.beatUnit))
+                    events = tf.onNoteOn(midi, beats / Double(l.score.beatUnit)).map { [$0] } ?? []
                 } else {
                     guard let ef = elastic else { return }
                     recorder?.on(time, midi, velocity)
-                    r = ef.onNoteOn(midi)
+                    events = ef.onNoteOn(midi, at: Double(time) / 1e6)
                 }
-                switch r {
-                case let .hit(step, m, dev):
-                    web.color(step, [m], hex["correct"]!)
-                    scorer?.hit(dev)
-                    holdChecker?.onNoteOn(step, m, Double(time) / 1e6)
-                    wrongKey = nil
-                    status = "\(label(m)) " + (abs(dev) <= s.timingTolerance.fullCreditMs ? "准" : dev < 0 ? "快 \(Int(abs(dev).rounded())) ms" : "慢 \(Int(dev.rounded())) ms")
-                case let .wrong(step, m):
-                    web.tag(step, "wrong", "✗" + label(m))
-                    scorer?.wrong(step)
-                    wrongKey = m
-                    status = "错音 \(label(m))"
-                default: break
+                for event in events {
+                    switch event {
+                    case let .hit(step, m, dev):
+                        web.color(step, [m], hex["correct"]!)
+                        scorer?.hit(dev)
+                        holdChecker?.onNoteOn(step, m, Double(time) / 1e6)
+                        wrongKey = nil
+                        status = "\(label(m)) " + (abs(dev) <= s.timingTolerance.fullCreditMs ? "准" : dev < 0 ? "快 \(Int(abs(dev).rounded())) ms" : "慢 \(Int(dev.rounded())) ms")
+                    case let .wrong(step, m):
+                        web.tag(step, "wrong", "✗" + label(m))
+                        scorer?.wrong(step)
+                        wrongKey = m
+                        status = "错音 \(label(m))"
+                    case let .apart(step):
+                        web.tag(step, "wrong", "没同时按")
+                        scorer?.wrong(step)
+                        status = "没同时按"
+                    default: break
+                    }
                 }
                 version += 1
                 return
             }
             guard let f = follower else { return }
-            if recorder == nil && !f.finished {
-                let r = Recorder(time - 300_000_000)
-                r.cursor(time - 300_000_000, f.position)
-                recorder = r
+            let startPos = f.position
+            let finishedBefore = f.finished
+            let holdingBefore = f.holding
+            let events = f.onNoteOn(midi, at: Double(time) / 1e6)
+            let wrapping = events.contains { if case .advanced(_, _, true) = $0 { true } else { false } }
+            // Early-window wrap key, or an early wrap key after a short, belongs to the new pass.
+            let wrapKeyToNewPass = wrapping && holdingBefore
+            if !wrapKeyToNewPass {
+                let ignored = events.count == 1 && events[0] == .ignored
+                if recorder == nil && !finishedBefore && !ignored {
+                    beginWaitRecording(time, step: startPos, midi: nil, velocity: 0)
+                }
+                if !ignored || recorder != nil { recorder?.on(time, midi, velocity) }
             }
-            recorder?.on(time, midi, velocity)
-            onFollow(f.onNoteOn(midi), midi, time)
+            for e in events { onFollow(e, midi, time, velocity, wrapKeyToNewPass: wrapKeyToNewPass) }
         }
     }
 
@@ -758,6 +911,9 @@ struct ScoreScreen: View {
         .onChangeCompat(of: t) { nt in m.theme(nt) }
         .onChangeCompat(of: s.scoreZoom) { z in state.scoreWeb.setZoom(Double(z) / 100) }
         .onChangeCompat(of: s.showHands) { _ in m.syncRobot() }
+        .onChangeCompat(of: s.teacherShown) { v in state.scoreWeb.setTeacherVisible(v) }
+        .onChangeCompat(of: s.checkDuration) { _ in m.followSettingsChanged() }
+        .onChangeCompat(of: s.timingTolerance) { _ in m.followSettingsChanged() }
         .onInput(state.input) { model.on($0) }
         .apply { withToolbar($0) }
         .sheet(isPresented: $showPieces) { piecesSheet }
@@ -780,6 +936,7 @@ struct ScoreScreen: View {
             if let e = m.error { (e, .wrong) }
             else if m.loaded == nil { ("正在加载乐谱…", .info) }
             else if m.wrongKey != nil { (m.status, .wrong) }
+            else if m.status == "没同时按" || m.status == "短了" { (m.status, .wrong) }
             else if m.status.hasPrefix("长音松早了") { (m.status, .missed) }
             else if m.status.hasPrefix("这一遍") || m.status.contains(" 准") { (m.status, .correct) }
             else { (m.status, .info) }
@@ -1057,18 +1214,20 @@ struct ScoreScreen: View {
                         RowLabel("看当前手型", summary: "等待模式下显示当前音的机器手位置")
                     }
                 }
-                if hasTeacher {
-                    Toggle("显示老师声部", isOn: Binding(get: { s.showTeacher }, set: { v in
-                        state.updateSettings { $0.showTeacher = v }
-                        state.scoreWeb.setTeacherVisible(v)
+            }
+            if hasTeacher {
+                Section("老师声部") {
+                    Toggle("显示", isOn: Binding(get: { s.teacherShown }, set: { v in
+                        state.updateSettings { $0.teacherShown = v }
                     }))
+                    VolumeRow(title: "声音", volume: s.teacherVolume, on: s.teacherSound,
+                              onVolume: { v in state.updateSettings { $0.teacherVolume = v } },
+                              onToggle: { on in state.updateSettings { $0.teacherSound = on } })
                 }
             }
             Section("伴奏音量") {
                 VolumeRow(title: "另一只手（单手练习时 App 弹）", volume: s.otherHandVolume, on: !s.otherHandMuted,
                           onVolume: { v in state.updateSettings { $0.otherHandVolume = v } }, onToggle: { on in state.updateSettings { $0.otherHandMuted = !on } })
-                VolumeRow(title: hasTeacher ? "老师伴奏声部" : "老师伴奏声部（这首没有）", volume: s.teacherVolume, on: !s.teacherMuted,
-                          onVolume: { v in state.updateSettings { $0.teacherVolume = v } }, onToggle: { on in state.updateSettings { $0.teacherMuted = !on } })
             }
             Section("记录") {
                 let last = m.record.attempts.last { $0.recording != nil }

@@ -51,6 +51,20 @@ struct CourseScoresTests {
         }
     }
 
+    @Test func thompson2IndexListsEveryScoreOnce() throws {
+        let entries = CourseIndex.parse(.thompson2, indexText(.thompson2))
+        #expect(entries.count == 91)
+        #expect(Set(entries.map(\.id)).count == 91)
+        let dir = try #require(Bundle.main.resourceURL?.appending(path: "scores/thompson2"))
+        let files = Set(try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.hasSuffix(".musicxml") })
+        var listed = Set<String>()
+        for e in entries {
+            #expect(AppState.bundled("scores/\(e.file)") != nil, "\(e.storeKey) missing \(e.file)")
+            listed.insert((e.file as NSString).lastPathComponent)
+        }
+        #expect(files == listed)
+    }
+
     @Test(arguments: Book.allCases)
     func everyEntryDecodesAndFollows(book: Book) throws {
         for e in CourseIndex.parse(book, indexText(book)) {
@@ -92,7 +106,7 @@ struct CourseScoresTests {
         while !f.finished {
             guardCount += 1
             guard guardCount < 100_000, let want = f.remaining.first else { return false }
-            if case .wrong = f.onNoteOn(want) { return false }
+            if f.onNoteOn(want).contains(where: { if case .wrong = $0 { true } else { false } }) { return false }
         }
         return true
     }

@@ -5,7 +5,9 @@
 let osmd = null;
 let gnotes = []; // graphical notes per cursor step
 let stepMeasures = []; // 0-based measure index per cursor step
+let visibleAt = []; // OSMD cursor index shown for each full step
 let cur = 0;
+let osmdCur = 0;
 let teacherVisible = true;
 const tags = new Map(); // "kind:step" -> element
 let INK = "#000000";
@@ -54,39 +56,98 @@ async function loadScore() {
   }
 }
 
+function notePrinted(n) {
+  if (!n) return false;
+  if (n.PrintObject === false || n.printObject === false) return false;
+  try {
+    const none = opensheetmusicdisplay.NoteHeadShape && opensheetmusicdisplay.NoteHeadShape.NONE;
+    if (n.Notehead && none != null && n.Notehead.Shape === none) return false;
+  } catch (e) { /* older OSMD */ }
+  return true;
+}
+
+function entryPrinted(ve) {
+  if (!ve || !ve.Notes) return false;
+  for (const n of ve.Notes) if (notePrinted(n)) return true;
+  return false;
+}
+
+function timestampPrinted(it) {
+  const entries = it.CurrentVoiceEntries || [];
+  for (const ve of entries) if (entryPrinted(ve)) return true;
+  return false;
+}
+
+function timestampShown(it) {
+  const entries = it.CurrentVoiceEntries || [];
+  for (const ve of entries) {
+    if (ve.ParentVoice && ve.ParentVoice.Visible && entryPrinted(ve)) return true;
+  }
+  return false;
+}
+
+function graphicalNote(n) {
+  try {
+    const g = osmd.EngravingRules && osmd.EngravingRules.GNote(n);
+    return g || null;
+  } catch (e) {
+    return null;
+  }
+}
+
 function extract() {
-  const c = osmd.cursor;
-  c.reset();
+  // Own iterator: CurrentVoiceEntries keeps the teacher part even when it is hidden.
+  const it = osmd.Sheet.MusicPartManager.getIterator();
+  it.SkipInvisibleNotes = true;
   const steps = [];
   gnotes = [];
   stepMeasures = [];
+  visibleAt = [];
   let end = 0;
-  for (let guard = 0; !c.Iterator.EndReached && guard < 50000; guard++) {
-    const it = c.Iterator;
+  let vis = -1;
+  let lastVis = 0;
+  for (let guard = 0; !it.EndReached && guard < 50000; guard++) {
+    if (!timestampPrinted(it)) {
+      it.moveToNext();
+      continue;
+    }
     const time = it.CurrentEnrolledTimestamp.RealValue;
     const notes = [];
-    for (const n of c.NotesUnderCursor()) {
-      const len = n.Length ? n.Length.RealValue : 0;
-      end = Math.max(end, time + len);
-      if (n.isRest() || !n.Pitch) continue;
-      // Grace notes are shown and played in the demo but never required.
-      const grace = !!(n.ParentVoiceEntry && n.ParentVoiceEntry.IsGrace);
-      const staff = n.ParentStaffEntry.ParentStaff;
-      const instrument = staff.ParentInstrument;
-      // The student is the first part; any later part (Beyer's "Teacher" secondo) is accompaniment.
-      const part = osmd.Sheet.Instruments.indexOf(instrument);
-      const index = instrument.Staves.indexOf(staff);
-      const tie = n.NoteTie && n.NoteTie.StartNote !== n;
-      const slur = !!(n.NoteSlurs && n.NoteSlurs.length > 0);
-      notes.push({ midi: midiOf(n), hand: part >= 1 ? "T" : index >= 1 ? "L" : "R", tie: !!tie, grace, dur: soundingLength(n, len), fing: fingerOf(n), slur });
+    const gns = [];
+    for (const ve of it.CurrentVoiceEntries || []) {
+      for (const n of ve.Notes || []) {
+        const len = n.Length ? n.Length.RealValue : 0;
+        end = Math.max(end, time + len);
+        const g = graphicalNote(n);
+        if (g) gns.push(g);
+        if (n.isRest() || !n.Pitch) continue;
+        // Grace notes are shown and played in the demo but never required.
+        const grace = !!(n.ParentVoiceEntry && n.ParentVoiceEntry.IsGrace);
+        const staff = n.ParentStaffEntry.ParentStaff;
+        const instrument = staff.ParentInstrument;
+        // The student is the first part; any later part (Beyer's "Teacher" secondo) is accompaniment.
+        const part = osmd.Sheet.Instruments.indexOf(instrument);
+        const index = instrument.Staves.indexOf(staff);
+        const tie = n.NoteTie && n.NoteTie.StartNote !== n;
+        const slur = !!(n.NoteSlurs && n.NoteSlurs.length > 0);
+        const stac = !!(n.ParentVoiceEntry && n.ParentVoiceEntry.isStaccato && n.ParentVoiceEntry.isStaccato());
+        notes.push({ midi: midiOf(n), hand: part >= 1 ? "T" : index >= 1 ? "L" : "R", tie: !!tie, grace, dur: soundingLength(n, len), fing: fingerOf(n), slur, stac });
+      }
     }
+    const shown = timestampShown(it);
+    if (shown) {
+      vis += 1;
+      lastVis = vis;
+    }
+    visibleAt.push(shown ? vis : lastVis);
     steps.push({ measure: it.CurrentMeasureIndex, time, notes });
     stepMeasures.push(it.CurrentMeasureIndex);
-    gnotes.push(c.GNotesUnderCursor());
-    c.next();
+    gnotes.push(gns);
+    it.moveToNext();
   }
-  c.reset();
+  osmd.cursor.reset();
   cur = 0;
+  osmdCur = 0;
   const sm = osmd.Sheet.SourceMeasures;
   const ts = sm.length ? sm[0].ActiveTimeSignature : null;
   return {
@@ -162,18 +223,25 @@ function ensureCursorVisible() {
   }
 }
 
+function moveOsmdCursor(visIndex) {
+  const c = osmd.cursor;
+  const target = Math.max(0, visIndex | 0);
+  if (target === osmdCur) return;
+  if (target === osmdCur + 1) {
+    c.next();
+  } else {
+    c.reset();
+    osmdCur = 0;
+    for (let k = 0; k < target; k++) c.next();
+  }
+  osmdCur = target;
+}
+
 function gotoStep(i) {
   if (!osmd) return;
-  const c = osmd.cursor;
-  if (i !== cur) {
-    if (i === cur + 1) {
-      c.next();
-    } else {
-      c.reset();
-      for (let k = 0; k < i; k++) c.next();
-    }
-    cur = i;
-  }
+  const vis = visibleAt[i] != null ? visibleAt[i] : i;
+  moveOsmdCursor(vis);
+  cur = i;
   ensureCursorVisible();
 }
 
@@ -188,8 +256,9 @@ function isStudent(note) {
 function colorNotes(step, midis, color) {
   for (const g of gnotes[step] || []) {
     // An empty list resets every note; otherwise only the student's part is marked.
+    if (!g || !g.sourceNote) continue;
     if (midis.length === 0 || (midis.includes(midiOf(g.sourceNote)) && isStudent(g.sourceNote))) {
-      try { g.setColor(color, { applyToNoteheads: true, applyToStem: true, applyToModifiers: true }); } catch (e) { /* rest or unsupported */ }
+      try { g.setColor(color, { applyToNoteheads: true, applyToStem: true, applyToModifiers: true }); } catch (e) { /* rest, hidden, or unsupported */ }
     }
   }
 }
@@ -200,7 +269,7 @@ function anchor(step) {
   let top = null;
   let bottom = null;
   for (const g of gnotes[step] || []) {
-    if (!isStudent(g.sourceNote)) continue;
+    if (!g || !g.sourceNote || !isStudent(g.sourceNote)) continue;
     const el = g.getSVGGElement && g.getSVGGElement();
     if (!el) continue;
     const r = el.getBoundingClientRect();

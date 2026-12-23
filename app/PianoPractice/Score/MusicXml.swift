@@ -67,6 +67,7 @@ enum ScoreJSON {
                         midi: midi, hand: hand, tieContinuation: n["tie"] as? Bool ?? false,
                         duration: (n["dur"] as? NSNumber)?.doubleValue ?? 0.25, finger: (n["fing"] as? NSNumber)?.intValue ?? 0,
                         slur: n["slur"] as? Bool ?? false, grace: n["grace"] as? Bool ?? false,
+                        staccato: n["stac"] as? Bool ?? false,
                     )
                 },
             )

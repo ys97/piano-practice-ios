@@ -4,15 +4,32 @@ import ZIPFoundation
 
 /// A course book: its scores and `index.json` live in `scores/<id>/` of the bundle. `unit` counts its entries (12 条练习).
 enum Book: String, CaseIterable, Sendable {
-    case beyer, thompson1
+    case beyer, thompson1, thompson2
 
     var id: String { rawValue }
 
-    var zh: String { self == .beyer ? "拜厄" : "小汤1" }
+    var zh: String {
+        switch self {
+        case .beyer: "拜厄"
+        case .thompson1: "小汤1"
+        case .thompson2: "小汤2"
+        }
+    }
 
-    var title: String { self == .beyer ? "拜厄钢琴基本教程 Op.101" : "约翰·汤普森简易钢琴教程 第一册" }
+    var title: String {
+        switch self {
+        case .beyer: "拜厄钢琴基本教程 Op.101"
+        case .thompson1: "约翰·汤普森简易钢琴教程 第一册"
+        case .thompson2: "约翰·汤普森简易钢琴教程 第二册"
+        }
+    }
 
-    var unit: String { self == .beyer ? "条练习" : "首曲子" }
+    var unit: String {
+        switch self {
+        case .beyer: "条练习"
+        case .thompson1, .thompson2: "首曲子"
+        }
+    }
 
     var indexPath: String { "scores/\(id)/index.json" }
 
@@ -393,6 +410,8 @@ struct CoursePacks {
             guard let data = try? Data(contentsOf: metaURL), let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
             func s(_ k: String) -> String? { (o[k] as? String).flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 } }
             let id = s("id") ?? name
+            // A pack imported before this id became a built-in book stays on disk, but the built-in book wins.
+            if Book.of(id) != nil || Book.of(name) != nil { return nil }
             let zh = s("zh") ?? id
             return CourseBook(id: id, zh: zh, title: s("title") ?? zh, unit: s("unit") ?? "首曲子")
         }.sorted { ($0.id, $0.zh) < ($1.id, $1.zh) }

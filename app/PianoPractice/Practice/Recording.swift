@@ -52,6 +52,38 @@ final class Recorder {
         events.append(.cursor(timeMs: ms(nanos), step: step))
     }
 
+    /// Cuts the app's notes at `nanos`: drops later app events, ends notes sounding at the cut.
+    func cutAppNotes(_ nanos: Int64) {
+        let t = ms(nanos)
+        var started: [NoteKey] = []
+        var ended = Set<NoteKey>()
+        for e in events {
+            switch e {
+            case let .on(time, midi, _, channel) where channel != .student && time <= t:
+                started.append(NoteKey(midi: midi, channel: channel))
+            case let .off(time, midi, channel) where channel != .student && time < t:
+                ended.insert(NoteKey(midi: midi, channel: channel))
+            default: break
+            }
+        }
+        events.removeAll { e in
+            switch e {
+            case let .on(time, _, _, channel): return channel != .student && time > t
+            case let .off(time, _, channel): return channel != .student && time >= t
+            case .cursor: return false
+            }
+        }
+        var seen = Set<NoteKey>()
+        for k in started where !ended.contains(k) && seen.insert(k).inserted {
+            events.append(.off(timeMs: t, midi: k.midi, channel: k.channel))
+            down.removeValue(forKey: k)
+        }
+        for k in Array(down.keys) where k.channel != .student {
+            down.removeValue(forKey: k)
+        }
+        order.removeAll { $0.channel != .student }
+    }
+
     /// Closes notes still held at `nanos` and returns the events in time order.
     func finish(_ nanos: Int64) -> [RecEvent] {
         for k in order { off(nanos, k.midi, k.channel) }

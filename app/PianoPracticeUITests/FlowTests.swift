@@ -70,17 +70,18 @@ final class FlowTests: XCTestCase {
         let progress = app.element("score_progress")
         require(progress, "the progress readout")
 
+        choose("右手", in: "score_hands", app)
         app.element("score_main").tap()
         XCTAssertTrue(progress.text.hasPrefix("第 1 小节"), progress.text)
         app.keepScreenshot("score-start", in: self)
 
-        // Play what the cursor asks for, one key at a time, until it reaches the second measure.
+        // 按足拍数 holds each step; tap is too short. Press long enough for a quarter at the slow tempo.
         var taps = 0
         while !progress.text.hasPrefix("第 2 小节") {
             XCTAssertLessThan(taps, 40, "the cursor never reached measure 2; progress: \(progress.text)")
             let key = app.hintedKeys.firstMatch
             require(key, "a hinted key", timeout: 10)
-            key.tap()
+            key.press(forDuration: 1.2)
             taps += 1
         }
         XCTAssertNotEqual(app.element("feedback_line").text, "错误", "a hinted key was wrong")
@@ -139,6 +140,21 @@ final class FlowTests: XCTestCase {
         book.buttons["小汤1"].tap()
         waitUntil("小汤1 is chosen") { book.buttons["小汤1"].isSelected }
         app.keepScreenshot("course-book-thompson", in: self)
+        book.buttons["小汤2"].tap()
+        waitUntil("小汤2 is chosen") { book.buttons["小汤2"].isSelected }
+        assertBarHoldsItsItems(app, "教程 with 小汤2")
+        app.keepScreenshot("course-book-thompson2", in: self)
+        let thompson2Lesson = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'course_entry_'")).firstMatch
+        require(thompson2Lesson, "a 小汤2 lesson")
+        let thompson2Name = thompson2Lesson.label
+        thompson2Lesson.tap()
+        let thompson2Piece = app.element("score_piece")
+        require(thompson2Piece, "跟弹 with the 小汤2 lesson")
+        XCTAssertTrue(thompson2Name.contains(thompson2Piece.text), "opened \(thompson2Piece.text), tapped \(thompson2Name)")
+        waitForScore(app)
+        app.keepScreenshot("course-lesson-thompson2", in: self)
+        app.element("tab_course").tap()
+        require(app.element("course_continue"), "教程 after the 小汤2 lesson")
         book.buttons["拜厄"].tap()
         waitUntil("拜厄 is chosen again") { book.buttons["拜厄"].isSelected }
 

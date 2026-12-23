@@ -91,7 +91,7 @@ struct SettingsSheet: View {
                     .pickerStyle(.segmented)
                     .labelsHidden()
                 }
-                Toggle(isOn: binding(\.checkDuration)) { RowLabel("长音时值检测", summary: "按速度模式下检测长音是否按够拍数") }
+                Toggle("按足拍数", isOn: binding(\.checkDuration))
             }
             Section("教程过关标准") {
                 Toggle("必须双手", isOn: binding(\.pass.requireBothHands))

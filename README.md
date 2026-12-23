@@ -159,7 +159,7 @@ iPad uses the same navigation and bars; its layouts are otherwise unchanged.
 | Hands 左/双/右, one-hand pieces | ✅ | |
 | Loop by switch / slider / tap / long-press on measures, 练难点 | ✅ | |
 | 琴键提示, 看当前手型, robot hands window (drag, tuck into edge, 指法规划中…) | ✅ | The bundled hands page (module + worker) runs unchanged in `WKWebView`. |
-| Teacher part show/hide and volume, other-hand volume | ✅ | |
+| Teacher part show/hide and volume, other-hand volume | ✅ | 练习选项 has a 老师声部 section (显示, 声音, volume) when the piece has a teacher part. Both toggles default off. |
 | Speed control (TempoScale, 慢速 ↔ 原速), ladder auto speed-up | ✅ | |
 | Heat map, result figures, 回放, 练习记录 sheet, .mid export | ✅ | Export through `fileExporter`. |
 | 下一首 chip, previous / next course piece, last opened piece restored | ✅ | |
@@ -168,7 +168,7 @@ iPad uses the same navigation and bars; its layouts are otherwise unchanged.
 
 | Feature | | Notes |
 | --- | --- | --- |
-| Beyer (200 entries) and Thompson 1 (29 entries) with all their scores | ✅ | |
+| Beyer (200 entries), Thompson 1 (29 entries) and Thompson 2 (91 entries) with all their scores | ✅ | |
 | Hero card, ruler, groups, 目录 jump sheet, 已学到 sheet, progress lines, stats | ✅ | The ruler's key counts the pieces in each state. |
 | Course packs: zip import (zip-slip checks, 64 MB cap), list, delete | ✅ | ZIPFoundation. |
 
@@ -184,7 +184,7 @@ iPad uses the same navigation and bars; its layouts are otherwise unchanged.
 
 | Feature | | Notes |
 | --- | --- | --- |
-| 外观, 音名, 谱面大小, 降号拼写, 锚点辅助线, 机器手, MIDI 发声, 起始速度, 提速分数, 判定松紧度, 长音时值检测, 过关标准, 练琴统计 | ✅ | `UserDefaults`, with Android's preference keys. |
+| 外观, 音名, 谱面大小, 降号拼写, 锚点辅助线, 机器手, MIDI 发声, 起始速度, 提速分数, 判定松紧度, 按足拍数, 过关标准, 练琴统计 | ✅ | `UserDefaults`. 按足拍数 uses a new key and defaults on. |
 | Practice records, course state, imports, last piece | ✅ | JSON files under Application Support, in the Android format. |
 | 关于: version | ✅ | |
 | 关于: 意见反馈 | ➕ | Not in the Android app. AirFeedback's form, with up to four screenshots; crashes are reported too. |
@@ -217,6 +217,8 @@ CourseScores, Entertainer, ChristmasSongs, HandsWeb, MusicXml, ScoreWebParse, Co
 - **Web pages:** OSMD and the robot-hands page in a real `WKWebView`, held in the app's window as the app holds them.
   WebKit suspends the helper processes of a page whose web view is in no window, IndexedDB included.
   跟弹 keeps a score that finishes loading after the page has gone, and shows it when the page comes back.
+  With the teacher part hidden, extract still lists teacher notes and the cursor stays on the student's steps.
+  Wait mode counts a chord that is not together, or a note let go early, as a timing mistake and still moves on; only a missing or wrong pitch keeps the cursor waiting. With 按足拍数 on it holds a step whose keys are still down.
 - **Feedback:** AirFeedback's endpoints are HTTPS and its keys are set; crash reporting stays off while the tests run.
 
 UpdateManifestTest is not ported because the update checker is not.
@@ -230,10 +232,10 @@ on-screen keys:
 | --- | --- |
 | `SmokeTests` | Every page opens from the rail and its bar holds all its items; 实时 reads its empty "--" as 还没弹; VoiceOver can name every control (the system's accessibility audit); the MIDI devices and 设置 sheets open. |
 | `FlowTests.testSightReading…` | 识谱: turn on 显示音名, play the hinted key, see the answer counted; change the clef; open the options. |
-| `FlowTests.testFollowABuiltInPiece` | 跟弹: pick 欢乐颂 from 曲目, start from the top, play the hinted keys until the cursor is in measure 2. |
+| `FlowTests.testFollowABuiltInPiece` | 跟弹: pick 欢乐颂 from 曲目, choose 右手, start from the top, hold each hinted key until the cursor is in measure 2. |
 | `FlowTests.testScoreLoadsAfterLeavingWhileItLoads` | 跟弹: leave for 教程 while the score is still loading, come back after 5 s, find it loaded (第 1 小节) and its music drawn on the page. |
 | `FlowTests.testScoreIsDrawnWhenThePageComesBack` | 跟弹: leave a loaded score for 教程 and come back to its music drawn, not a blank page under the cursor. |
-| `FlowTests.testCourseOpensALesson` | 教程: switch the book to 小汤1 and back with a tap on each segment, the lesson list, the 目录 sheet, a lesson opening in 跟弹. |
+| `FlowTests.testCourseOpensALesson` | 教程: switch the book to 小汤1 and 小汤2 with a tap on each segment, open a 小汤2 lesson, switch back to 拜厄, the lesson list, the 目录 sheet, a lesson opening in 跟弹. |
 | `FlowTests.testIntervalRound` | 音程: read the question, play its answer, see it counted, ask for the next one. |
 | `FlowTests.testMetronome` | 节拍器: the 打拍测速 button, tempo by step and by preset, time signature, start and stop. |
 | `FlowTests.testSettingsSurviveARelaunch` | 设置: switch to do-re-mi names, relaunch, find the setting and the keys' names kept. |

@@ -8,7 +8,7 @@ func resultLine(_ r: PassResult) -> String {
     var s = "音准 \(r.pitch)"
     if let v = r.rhythm { s += " · 节奏 \(v)" }
     if let v = r.holdAccuracy { s += " · 保持 \(v)%" }
-    s += " · 总分 \(r.overall)（漏弹 \(r.misses) 错音 \(r.wrongs)"
+    s += " · 总分 \(r.overall)（漏弹 \(r.misses) 错 \(r.wrongs)"
     if let v = r.meanAbsDeviationMs { s += "，平均偏差 \(v) ms" }
     return s + "）"
 }
