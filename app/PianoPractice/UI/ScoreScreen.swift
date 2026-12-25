@@ -1180,42 +1180,113 @@ struct ScoreScreen: View {
 
     private var piecesSheet: some View {
         let imports = { let _ = state.store.version; return state.store.listImports() }()
-        return SheetForm(title: "曲目") {
-            if !imports.isEmpty {
-                Section("导入的乐谱") {
-                    ForEach(imports, id: \.key) { imp in
-                        HStack {
-                            Button {
-                                if let xml = state.store.loadImportedXml(imp.key) {
-                                    showPieces = false
-                                    state.setPiece(Piece(key: imp.key, name: imp.name, xml: xml, quarterBpm: imp.quarterBpm))
-                                } else {
-                                    scoreLog.error("imported score \(imp.key, privacy: .public) is gone")
-                                    model.error = "这份乐谱已经不在了，请重新导入。"
+        let book = model.piece?.course?.book ?? state.book
+        let entries = state.course(book)
+        let currentKey = state.piece?.key
+        return NavigationStack {
+            GeometryReader { geo in
+                HStack(spacing: 0) {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 4) {
+                            Text("导入的乐谱")
+                                .font(.footnote).foregroundStyle(.secondary)
+                                .padding(.horizontal, 14).padding(.top, 8)
+                            ForEach(imports, id: \.key) { imp in
+                                HStack(spacing: 4) {
+                                    Button {
+                                        if let xml = state.store.loadImportedXml(imp.key) {
+                                            state.setPiece(Piece(key: imp.key, name: imp.name, xml: xml, quarterBpm: imp.quarterBpm))
+                                        } else {
+                                            scoreLog.error("imported score \(imp.key, privacy: .public) is gone")
+                                            model.error = "这份乐谱已经不在了，请重新导入。"
+                                        }
+                                    } label: {
+                                        Text(imp.name).lineLimit(1)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .padding(.vertical, 9).padding(.horizontal, 12)
+                                            .background(currentKey == imp.key ? t.accent.opacity(0.16) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+                                    }
+                                    .tint(.primary)
+                                    .accessibilityIdentifier("piece_\(imp.key)")
+                                    Button("删除", role: .destructive) { state.store.deleteImport(imp.key) }.glassButtonStyle()
                                 }
-                            } label: { RowLabel(imp.name, summary: imp.quarterBpm.map { "♩=\($0)" } ?? "导入的乐谱") }
+                                .padding(.horizontal, 8)
+                            }
+                            Button { picking = true } label: {
+                                Label("导入乐谱…", systemImage: "plus")
+                                    .font(.subheadline)
+                                    .padding(.vertical, 8).padding(.horizontal, 12)
+                            }
+                            .tint(.primary)
+                            .padding(.horizontal, 8)
+                            Text("内置曲目")
+                                .font(.footnote).foregroundStyle(.secondary)
+                                .padding(.horizontal, 14).padding(.top, 12)
+                            ForEach(state.builtIns, id: \.file) { p in
+                                Button {
+                                    if let piece = state.builtInPiece(p) { state.setPiece(piece) }
+                                } label: {
+                                    Text(p.zh).lineLimit(1)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .padding(.vertical, 8).padding(.horizontal, 12)
+                                        .background(currentKey == "builtin:\(p.file)" ? t.accent.opacity(0.16) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+                                }
                                 .tint(.primary)
-                                .accessibilityIdentifier("piece_\(imp.key)")
-                            Spacer()
-                            Button("删除", role: .destructive) { state.store.deleteImport(imp.key) }.glassButtonStyle()
+                                .padding(.horizontal, 8)
+                                .accessibilityIdentifier("piece_\(p.file)")
+                            }
+                        }
+                        .padding(.bottom, 16)
+                    }
+                    .frame(width: max(150, min(280, geo.size.width * 0.36)))
+
+                    Divider()
+
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: 2) {
+                                ForEach(Array(entries.enumerated()), id: \.element.storeKey) { idx, e in
+                                    Button {
+                                        state.openCourse(book, idx)
+                                    } label: {
+                                        HStack(spacing: 8) {
+                                            Text("\(idx + 1)")
+                                                .monospacedDigit()
+                                                .font(.footnote)
+                                                .foregroundStyle(.secondary)
+                                                .frame(width: 24, alignment: .trailing)
+                                            Text(e.label).lineLimit(1)
+                                            Spacer()
+                                            if e.storeKey == currentKey {
+                                                Image(systemName: "checkmark").foregroundStyle(t.accent)
+                                            }
+                                        }
+                                        .padding(.vertical, 9).padding(.horizontal, 12)
+                                        .background(e.storeKey == currentKey ? t.accent.opacity(0.16) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+                                    }
+                                    .tint(.primary)
+                                    .id(e.storeKey)
+                                    .accessibilityIdentifier("course_\(e.storeKey)")
+                                }
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.bottom, 16)
+                        }
+                        .onAppear {
+                            if let currentKey {
+                                DispatchQueue.main.async { proxy.scrollTo(currentKey, anchor: .center) }
+                            }
                         }
                     }
                 }
             }
-            Section(imports.isEmpty ? "" : "内置曲目") {
-                ForEach(state.builtIns, id: \.file) { p in
-                    Button {
-                        showPieces = false
-                        if let piece = state.builtInPiece(p) { state.setPiece(piece) }
-                    } label: { RowLabel(p.zh, summary: "\(p.title) · ♩=\(p.bpm)") }
-                        .tint(.primary)
-                        .accessibilityIdentifier("piece_\(p.file)")
+            .navigationTitle(book.zh)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成", systemImage: "checkmark") { showPieces = false }
+                        .accessibilityIdentifier("sheet_done")
                 }
-                Button {
-                    showPieces = false
-                    picking = true
-                } label: { RowLabel("导入乐谱…", summary: ".musicxml / .xml / .mxl") }
-                    .tint(.primary)
             }
         }
     }
