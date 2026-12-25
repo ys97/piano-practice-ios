@@ -43,6 +43,54 @@ struct LoadedScore: Sendable {
     var score: Score
     var measures: Int
     var quarterBpm: Double
+    /// The numbers the score prints over its measures.
+    var numbers = MeasureNumbers()
+}
+
+/// Measure numbers as the score prints them, for everything the app shows the student. Measures are
+/// indexed from 0 inside the app; a score without a pickup prints index + 1, so nothing changes there.
+/// A pickup (anacrusis) bar is numbered 0 in MusicXML and prints no number, so it reads 弱起 and does not count:
+/// Beyer 67 is 弱起 then 1…17, and the counter reads "第 3 / 17 小节" on the bar printed 3.
+struct MeasureNumbers: Sendable, Equatable {
+    /// The printed number of each measure index. Empty when the page reported none: then index + 1.
+    var printed: [Int] = []
+
+    /// The number printed over measure `index`; 0 or less is a pickup.
+    func number(_ index: Int) -> Int {
+        if printed.indices.contains(index) { return printed[index] }
+        guard let last = printed.last else { return index + 1 }
+        return last + index - (printed.count - 1)
+    }
+
+    func isPickup(_ index: Int) -> Bool { number(index) <= 0 }
+
+    /// A measure on its own, as on the heat map: "3", or "弱起".
+    func label(_ index: Int) -> String { isPickup(index) ? "弱起" : "\(number(index))" }
+
+    /// A measure in a sentence: "第 3 小节", or "弱起小节".
+    func phrase(_ index: Int) -> String { isPickup(index) ? "弱起小节" : "第 \(number(index)) 小节" }
+
+    /// A span in a sentence: "第 2–5 小节", "弱起–第 3 小节", or "弱起小节" for the pickup alone.
+    func span(_ lo: Int, _ hi: Int, dash: String = "–") -> String {
+        if isPickup(lo) { return isPickup(hi) ? "弱起小节" : "弱起\(dash)第 \(number(hi)) 小节" }
+        return "第 \(number(lo))\(dash)\(number(hi)) 小节"
+    }
+
+    /// How many measures a score of `count` measure indices counts: the last printed number, pickup left out.
+    func total(_ count: Int) -> Int { count > 0 ? max(0, number(count - 1)) : 0 }
+
+    /// The counter over the score: "第 3 / 17 小节", or "弱起 / 17 小节" on the pickup.
+    func progress(_ index: Int, of count: Int) -> String {
+        isPickup(index) ? "弱起 / \(total(count)) 小节" : "第 \(number(index)) / \(total(count)) 小节"
+    }
+
+    /// What VoiceOver reads for the counter: "第 3 小节，共 17 小节".
+    func progressSpoken(_ index: Int, of count: Int) -> String { "\(phrase(index))，共 \(total(count)) 小节" }
+
+    /// The loop pill: "循环 3–5 ×", "循环 弱起–3 ×", or "循环 弱起 ×".
+    func loopPill(_ lo: Int, _ hi: Int) -> String {
+        isPickup(lo) && isPickup(hi) ? "循环 弱起 ×" : "循环 \(label(lo))–\(label(hi)) ×"
+    }
 }
 
 /// Parses what score.js reports once OpenSheetMusicDisplay has walked the cursor through a score.
@@ -83,6 +131,7 @@ enum ScoreJSON {
         return LoadedScore(
             title: o["title"] as? String ?? "", score: score,
             measures: (o["measures"] as? NSNumber)?.intValue ?? score.measureCount, quarterBpm: (o["bpm"] as? NSNumber)?.doubleValue ?? 0,
+            numbers: MeasureNumbers(printed: (o["nums"] as? [NSNumber])?.map(\.intValue) ?? []),
         )
     }
 }

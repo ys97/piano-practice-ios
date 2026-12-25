@@ -157,7 +157,7 @@ iPad uses the same navigation and bars; its layouts are otherwise unchanged.
 | OSMD score rendering, cursor, colouring and tags, theme, zoom 80–140 % | ✅ | The bundled `score.html`/`score.js` run unchanged in `WKWebView`, served by a URL scheme handler, with a `window.Android` shim. |
 | Modes 等待 / 弹性 / 按速度, count-in, tolerance 宽松/标准/严格, hold check | ✅ | In 等待 the status line also says which measure the cursor is in. |
 | Hands 左/双/右, one-hand pieces | ✅ | |
-| Loop by switch / slider / tap / long-press on measures, 练难点 | ✅ | |
+| Loop by switch / slider / tap on measures, 练难点 | ✅ | |
 | 琴键提示, 看当前手型, robot hands window (drag, tuck into edge, 指法规划中…) | ✅ | The bundled hands page (module + worker) runs unchanged in `WKWebView`. |
 | Teacher part show/hide and volume, other-hand volume | ✅ | 练习选项 has a 老师声部 section (显示, 声音, volume) when the piece has a teacher part. Both toggles default off. |
 | Speed control (TempoScale, 慢速 ↔ 原速), ladder auto speed-up | ✅ | |
@@ -219,6 +219,8 @@ CourseScores, Entertainer, ChristmasSongs, HandsWeb, MusicXml, ScoreWebParse, Co
   跟弹 keeps a score that finishes loading after the page has gone, and shows it when the page comes back.
   With the teacher part hidden, extract still lists teacher notes and the cursor stays on the student's steps.
   Wait mode counts a chord that is not together, or a note let go early, as a timing mistake and still moves on; only a missing or wrong pitch keeps the cursor waiting. With 按足拍数 on it holds a step whose keys are still down.
+  The measure counter, loop pill and heat map show the numbers printed on the score: a pickup bar reads 弱起 and is not counted
+  (拜厄 第67条 is 弱起, then 1–17, so the printed 3 reads 第 3 / 17 小节); a score without a pickup reads as before.
 - **Feedback:** AirFeedback's endpoints are HTTPS and its keys are set; crash reporting stays off while the tests run.
 
 UpdateManifestTest is not ported because the update checker is not.

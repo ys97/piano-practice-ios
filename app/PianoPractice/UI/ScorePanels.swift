@@ -18,6 +18,7 @@ func resultLine(_ r: PassResult) -> String {
 struct Heatmap: View {
     let errors: [Int]
     let loop: Measures?
+    var numbers = MeasureNumbers()
     let onPick: (Int) -> Void
     @Environment(\.tokens) private var t
 
@@ -30,7 +31,7 @@ struct Heatmap: View {
                     let ink = level >= 2 ? Color.white : t.ink
                     Button { onPick(m) } label: {
                         VStack(spacing: 0) {
-                            Text("\(m + 1)").font(size: 11).foregroundStyle(ink.opacity(0.75))
+                            Text(numbers.label(m)).font(size: 11).foregroundStyle(ink.opacity(0.75))
                             Text(e > 0 ? "\(e)" : "·").font(size: 16, weight: .bold).foregroundStyle(ink)
                         }
                         .frame(width: 44, height: 44)
@@ -82,6 +83,7 @@ struct MidiFile: FileDocument {
 struct HistorySheet: View {
     let attempts: [Attempt]
     let measures: Int
+    var numbers = MeasureNumbers()
     let pieceName: String
     let onReplay: (Attempt) -> Void
     @State private var exporting: MidiFile?
@@ -101,7 +103,7 @@ struct HistorySheet: View {
                         VStack(alignment: .leading, spacing: 2) {
                             let mode = a.tempoMode ? "按速度 \(a.percent)%" : a.result.rhythm != nil ? "弹性 \(a.percent)%" : "等待模式"
                             let date = Date(timeIntervalSince1970: Double(a.at) / 1000).formatted(.dateTime.month(.defaultDigits).day().hour().minute())
-                            Text("\(date) · \(mode) · \(a.hands.zh)" + (a.loop.map { " · 第 \($0.lowerBound + 1)–\($0.upperBound + 1) 小节" } ?? ""))
+                            Text("\(date) · \(mode) · \(a.hands.zh)" + (a.loop.map { " · " + numbers.span($0.lowerBound, $0.upperBound) } ?? ""))
                                 .font(size: 13).foregroundStyle(t.secondary)
                             Text(resultLine(a.result)).font(size: 16, weight: .semibold).foregroundStyle(t.ink)
                         }
@@ -115,7 +117,7 @@ struct HistorySheet: View {
                             .glassButtonStyle()
                         }
                     }
-                    Heatmap(errors: Array(a.result.measureErrors.prefix(measures)), loop: a.loop) { _ in }
+                    Heatmap(errors: Array(a.result.measureErrors.prefix(measures)), loop: a.loop, numbers: numbers) { _ in }
                 }
             }
         }

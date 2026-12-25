@@ -1310,4 +1310,225 @@ struct WebPageTests {
         #expect(secondStudent.first == 60, "the late re-strike must not start the new pass")
         #expect(!secondStudent.contains(62) || secondStudent.first == 60)
     }
+
+    /// Tap the printed measure number and return the index `measureAtPoint` reports.
+    private func tapPrintedNumber(_ web: ScoreWeb, _ printed: String) async throws -> Int {
+        let found = try await web.view.evaluateJavaScript("""
+        (function () {
+          const el = [...document.querySelectorAll('.osmd-measure-number')].find((n) => (n.textContent || '').trim() === '\(printed)');
+          if (!el) return false;
+          el.scrollIntoView({ block: 'center', inline: 'center' });
+          return true;
+        })()
+        """) as? Bool
+        #expect(found == true, "printed \(printed) is on the page")
+        try await Task.sleep(for: .milliseconds(30))
+        let mapped = try await web.view.evaluateJavaScript("""
+        (function () {
+          const el = [...document.querySelectorAll('.osmd-measure-number')].find((n) => (n.textContent || '').trim() === '\(printed)');
+          if (!el) return -1;
+          const r = el.getBoundingClientRect();
+          return measureAtPoint(r.left + r.width / 2, r.top + r.height / 2);
+        })()
+        """) as? Int
+        return mapped ?? -1
+    }
+
+    private func printedIndex(_ web: ScoreWeb, _ printed: Int) async throws -> Int {
+        let idx = try await web.view.evaluateJavaScript("""
+        (function () {
+          const measures = osmd.Sheet.SourceMeasures || [];
+          for (let i = 0; i < measures.length; i++) {
+            const n = measures[i].getPrintedMeasureNumber ? measures[i].getPrintedMeasureNumber() : measures[i].MeasureNumber;
+            if (n === \(printed)) return i;
+          }
+          return -1;
+        })()
+        """) as? Int
+        return idx ?? -1
+    }
+
+    @Test func printedMeasureNumbersSelectTheirOwnMeasure() async throws {
+        let web = ScoreWeb()
+        try await show(web.view, CGSize(width: 700, height: 300))
+        defer { web.view.removeFromSuperview() }
+        _ = try await loadCourse(web, "twinkle.musicxml")
+        let plain = try await printedIndex(web, 3)
+        #expect(plain == 2)
+        #expect(try await tapPrintedNumber(web, "3") == plain)
+
+        _ = try await loadCourse(web, "beyer/067.musicxml")
+        let pickup = try await printedIndex(web, 3)
+        #expect(pickup == 3, "Beyer 67 prints the XML number, and the pickup is index 0")
+        #expect(try await tapPrintedNumber(web, "3") == pickup)
+        #expect(try await tapPrintedNumber(web, "1") == 1)
+        let extra = try await web.view.evaluateJavaScript("measureIndexFromId('osmd-m3x-0')") as? Int
+        #expect(extra == 3)
+    }
+
+    @Test func printedMeasureNumbersStillHitWhenZoomed() async throws {
+        let web = ScoreWeb()
+        try await show(web.view, CGSize(width: 700, height: 300))
+        defer { web.view.removeFromSuperview() }
+        _ = try await loadCourse(web, "beyer/067.musicxml")
+        web.setZoom(1.4)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(try await tapPrintedNumber(web, "3") == 3)
+    }
+
+    /// The page reports each measure's printed number: Beyer 67 is its pickup (0) and then 1…17.
+    @Test func pagesReportPrintedMeasureNumbers() async throws {
+        let web = ScoreWeb()
+        try await show(web.view, CGSize(width: 700, height: 300))
+        defer { web.view.removeFromSuperview() }
+        let pickup = try await loadCourse(web, "beyer/067.musicxml")
+        #expect(pickup.numbers.printed == Array(0...17))
+        let plain = try await loadCourse(web, "twinkle.musicxml")
+        #expect(plain.numbers.printed == Array(1...plain.score.measureCount))
+    }
+
+    /// Beyer 67 opens on a pickup: the counter and loop pill read the printed numbers, the pickup is 弱起
+    /// and the total leaves it out. Tapping the printed 3 reads "第 3 / 17 小节" and "循环 3–3 ×".
+    @Test func pickupCounterAndLoopPillShowPrintedNumbers() async throws {
+        let state = makeState()
+        state.updateSettings { $0.showHands = false }
+        let model = try await openFollow(state, key: "beyer:beyer-067")
+        defer { model.detach() }
+        #expect(model.measures == 18)
+        #expect(model.numbers.total(model.measures) == 17)
+        #expect(model.measureNow == 0)
+        #expect(model.progressText == "弱起 / 17 小节")
+        #expect(model.numbers.progressSpoken(0, of: model.measures) == "弱起小节，共 17 小节")
+        #expect(model.loopPillText == nil)
+
+        let three = try await tapPrintedNumber(state.scoreWeb, "3")
+        #expect(three == 3)
+        model.measureTap(three)
+        #expect(await until(5) { model.measureNow == 3 })
+        #expect(model.progressText == "第 3 / 17 小节")
+        #expect(model.loopPillText == "循环 3–3 ×")
+        #expect(model.numbers.label(three) == "3", "the heat map cell under the printed 3")
+        #expect(model.numbers.label(0) == "弱起")
+
+        let five = try await tapPrintedNumber(state.scoreWeb, "5")
+        #expect(five == 5)
+        model.measureTap(five)
+        #expect(model.loopLo == 3 && model.loopHi == 5)
+        #expect(model.loopPillText == "循环 3–5 ×")
+        #expect(model.numbers.span(model.loopLo, model.loopHi, dash: " – ") == "第 3 – 5 小节")
+        #expect(await until(5) { model.measureNow == 3 })
+        #expect(model.progressText == "第 3 / 17 小节")
+    }
+
+    /// Without a pickup the counter and pill read exactly as before: index + 1 of the measure count.
+    @Test func plainCounterAndLoopPillAreUnchanged() async throws {
+        let state = makeState()
+        state.updateSettings { $0.showHands = false }
+        let model = try await openFollow(state, key: "builtin:twinkle.musicxml")
+        defer { model.detach() }
+        let count = model.measures
+        #expect(count > 5)
+        #expect(model.numbers.total(count) == count)
+        #expect(model.progressText == "第 1 / \(count) 小节")
+        let three = try await tapPrintedNumber(state.scoreWeb, "3")
+        #expect(three == 2)
+        model.measureTap(three)
+        #expect(await until(5) { model.measureNow == 2 })
+        #expect(model.progressText == "第 3 / \(count) 小节")
+        #expect(model.loopPillText == "循环 3–3 ×")
+        model.measureTap(4)
+        #expect(model.loopPillText == "循环 3–5 ×")
+        #expect(model.numbers.label(0) == "1")
+    }
+
+    @Test func twoTapsSetALoopAndTheThirdTapClearsIt() async throws {
+        let state = makeState()
+        state.updateSettings { $0.showHands = false }
+        let model = try await openFollow(state, key: "builtin:twinkle.musicxml")
+        defer { model.detach() }
+        model.measureTap(2)
+        #expect(model.loopOn)
+        #expect(model.loopLo == 2 && model.loopHi == 2)
+        model.measureTap(5)
+        #expect(model.loopOn)
+        #expect(model.loopLo == 2 && model.loopHi == 5)
+        model.measureTap(1)
+        #expect(!model.loopOn)
+    }
+
+    @Test func tapAfterTheLoopSwitchStartsANewSelection() async throws {
+        let state = makeState()
+        state.updateSettings { $0.showHands = false }
+        let model = try await openFollow(state, key: "builtin:twinkle.musicxml")
+        defer { model.detach() }
+        model.setLoopOn(true)
+        #expect(model.loopOn)
+        #expect(model.loopLo == 0 && model.loopHi == 3)
+        model.measureTap(5)
+        #expect(model.loopOn)
+        #expect(model.loopLo == 5 && model.loopHi == 5)
+    }
+
+    @Test func tapsDuringARunningPassAreIgnored() async throws {
+        let state = makeState()
+        state.updateSettings { $0.showHands = false }
+        let model = try await openFollow(state, key: "builtin:twinkle.musicxml")
+        defer {
+            model.setActivity(.idle)
+            model.detach()
+        }
+        model.followMode = .tempo
+        model.setActivity(.run)
+        #expect(model.activity == .run)
+        model.measureTap(4)
+        #expect(model.activity == .run)
+        #expect(!model.loopOn)
+    }
+
+    @Test func marksSurviveARerenderAndClearOnRestartAndOnANewPiece() async throws {
+        let state = makeState()
+        state.updateSettings { $0.showHands = false }
+        let model = try await openFollow(state, key: "builtin:twinkle.musicxml")
+        defer { model.detach() }
+        let web = state.scoreWeb
+        web.color(0, [60], "#C0392B")
+        #expect(await marked(web, painted: true))
+        _ = try await web.view.evaluateJavaScript("rerender()")
+        #expect(await marked(web, painted: true))
+        model.restart()
+        #expect(await marked(web, painted: false))
+
+        web.color(0, [60], "#C0392B")
+        #expect(await marked(web, painted: true))
+        let mary = try #require(state.builtIns.first { $0.file == "mary.musicxml" })
+        state.setPiece(try #require(state.builtInPiece(mary)))
+        model.pieceChanged()
+        #expect(await until(30) { model.loaded != nil && state.piece?.key == "builtin:mary.musicxml" })
+        let kept = try await web.view.evaluateJavaScript("colorMarks.length") as? Int
+        #expect(kept == 0)
+    }
+
+    /// Twinkle's first note is a quarter, so `noteColour` reads the stem (`fill="none"`).
+    /// The mark lives on the notehead.
+    private func marked(_ web: ScoreWeb, painted: Bool) async -> Bool {
+        let js = """
+        (function () {
+          for (const g of gnotes[0] || []) {
+            if (!g || !g.sourceNote) continue;
+            if (midiOf(g.sourceNote) !== 60) continue;
+            const el = g.getSVGGElement && g.getSVGGElement();
+            if (!el) continue;
+            const head = el.querySelector(".vf-notehead path, .vf-notehead") || el;
+            return (head.getAttribute("fill") || head.style.fill || "").toString();
+          }
+          return "";
+        })()
+        """
+        for _ in 0..<40 {
+            let c = ((try? await web.view.evaluateJavaScript(js) as? String) ?? "").uppercased()
+            if !c.isEmpty && c.contains("C0392B") == painted { return true }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return false
+    }
 }

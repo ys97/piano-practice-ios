@@ -156,6 +156,8 @@ function extract() {
     steps,
     end,
     measures: sm.length,
+    // The number each measure prints, by index: the XML number, so a pickup bar is 0.
+    nums: sm.map((m) => (m.getPrintedMeasureNumber ? m.getPrintedMeasureNumber() : m.MeasureNumber)),
     beats: ts ? ts.Numerator : 4,
     beatType: ts ? ts.Denominator : 4,
     bpm: osmd.Sheet.DefaultStartTempoInBpm || 0,
