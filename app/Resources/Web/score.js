@@ -218,10 +218,6 @@ function repaintMarks() {
   for (const spec of tagSpecs.values()) showTag(spec);
 }
 
-function scrollToTop() {
-  window.scrollTo(0, 0);
-}
-
 function ensureCursorVisible() {
   const el = osmd && osmd.cursor && osmd.cursor.cursorElement;
   if (!el) return;

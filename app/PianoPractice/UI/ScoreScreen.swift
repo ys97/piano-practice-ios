@@ -315,7 +315,6 @@ final class ScoreModel: ObservableObject {
     }
 
     func restart(from measure: Int? = nil) {
-        web.scrollToTop()
         jumpMeasure = measure
         rebuild()
     }
@@ -612,7 +611,6 @@ final class ScoreModel: ObservableObject {
             playing = []
         case .run:
             passedJustNow = false
-            web.scrollToTop()
             task = Task { await (followMode == .elastic ? runElastic() : runTempo()) }
         case .demo:
             task = Task { await runDemo() }
@@ -697,6 +695,9 @@ final class ScoreModel: ObservableObject {
         let downbeats = score.downbeats(loop)
         let queue = NoteQueue(playNotes(score, hands, loop, autoChannels))
         audio.startMetronome(bpm: Double(bpm), beatsPerBar: count, accent: true) { b in b < count ? b == 0 : downbeats.contains(b - Int64(count)) }
+        // Put the cursor on the first step before the count-in, so the score scrolls to the
+        // same readable position as 等待 and 弹性 while the count-in runs.
+        if let first = score.stepsIn(loop).first?.index { web.gotoStep(first) }
         let unit = Double(score.beatUnit)
         func beatOf(_ whole: Double) -> Double { Double(count) + whole * unit }
         let missed = hex["missed"]!
