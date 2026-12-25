@@ -86,6 +86,8 @@ final class ScoreModel: ObservableObject {
     var oneHand: Bool { piece?.hand != nil }
     var hands: HandSelection { oneHand ? .both : handsChoice }
     var measures: Int { loaded?.score.measureCount ?? 1 }
+    /// The printed measure numbers, for everything shown: a pickup bar reads 弱起 and does not count.
+    var numbers: MeasureNumbers { loaded?.numbers ?? MeasureNumbers() }
     var loop: Measures? { loopOn && measures > 1 ? loopLo...loopHi : nil }
     var busy: Bool { activity != .idle }
     /// The measure the wait-mode cursor is in.
@@ -93,6 +95,10 @@ final class ScoreModel: ObservableObject {
         guard followMode == .wait, let f = follower, let l = loaded else { return nil }
         return l.score.steps[safe: f.cursor]?.measure ?? (f.finished ? l.score.steps.last?.measure : nil)
     }
+    /// The counter over the score in 等待, by printed number: "第 3 / 17 小节", "弱起 / 17 小节" on a pickup.
+    var progressText: String? { measureNow.flatMap { measures > 1 ? numbers.progress($0, of: measures) : nil } }
+    /// The loop pill, by printed number: "循环 3–5 ×".
+    var loopPillText: String? { loopOn && measures > 1 ? numbers.loopPill(loopLo, loopHi) : nil }
     var record: PieceRecord { pieceKey.map(state.store.piece) ?? PieceRecord() }
     var beatUnit: Int { loaded?.score.beatUnit ?? 4 }
     var targetBpm: Int {
@@ -465,7 +471,7 @@ final class ScoreModel: ObservableObject {
                 if wrapKeyToNewPass {
                     beginWaitRecording(nanos, step: to, midi: midi, velocity: velocity)
                 }
-                status += "\n从第 \((loop?.lowerBound ?? 0) + 1) 小节再来一遍"
+                status += "\n从\(numbers.phrase(loop?.lowerBound ?? 0))再来一遍"
             }
             wrongKey = nil
         case let .walked(step):
@@ -538,7 +544,7 @@ final class ScoreModel: ObservableObject {
             status = "最近几遍没有错音和漏弹，换个地方练吧"
             return
         }
-        nextStatus = "练难点：最近几遍第 \(m + 1) 小节错得最多，已设成循环"
+        nextStatus = "练难点：最近几遍\(numbers.phrase(m))错得最多，已设成循环"
         jumpMeasure = nil
         loopLo = m
         loopHi = m
@@ -956,7 +962,7 @@ struct ScoreScreen: View {
                         .padding(.horizontal, 4)
                         .accessibilityElement(children: .contain)
                         .accessibilityLabel("乐谱")
-                        .accessibilityValue(m.loaded == nil ? "正在加载" : "共 \(m.measures) 小节")
+                        .accessibilityValue(m.loaded == nil ? "正在加载" : "共 \(m.numbers.total(m.measures)) 小节")
                         .accessibilityIdentifier("score_web")
                     if let robot = m.robot {
                         RobotHandsWindow(robot: robot, shown: showRobot, place: s.handsPlace, area: geo.size) { p in state.updateSettings { $0.handsPlace = p } }
@@ -979,7 +985,7 @@ struct ScoreScreen: View {
         .sheet(isPresented: $showPieces) { piecesSheet }
         .sheet(isPresented: $showOptions) { optionsSheet }
         .sheet(isPresented: $showHistory) {
-            HistorySheet(attempts: m.record.attempts, measures: m.measures, pieceName: m.piece?.name ?? "practice") { a in
+            HistorySheet(attempts: m.record.attempts, measures: m.measures, numbers: m.numbers, pieceName: m.piece?.name ?? "practice") { a in
                 showHistory = false
                 m.setActivity(.replay, replay: a.recording)
             }
@@ -1020,15 +1026,15 @@ struct ScoreScreen: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityIdentifier("feedback_line")
-            if let at = m.measureNow, m.measures > 1 {
+            if let at = m.measureNow, let progress = m.progressText {
                 // Where the cursor is: the score scrolls, this does not.
-                Text("第 \(at + 1) / \(m.measures) 小节").font(size: compact ? 14 : 16).foregroundStyle(t.secondary).fixedSize()
+                Text(progress).font(size: compact ? 14 : 16).foregroundStyle(t.secondary).fixedSize()
                     .accessibilityLabel("进度")
-                    .accessibilityValue("第 \(at + 1) 小节，共 \(m.measures) 小节")
+                    .accessibilityValue(m.numbers.progressSpoken(at, of: m.measures))
                     .accessibilityIdentifier("score_progress")
             }
-            if m.loopOn && m.measures > 1 {
-                SoftButton("循环 \(m.loopLo + 1)–\(m.loopHi + 1) ×", enabled: !m.busy) { m.setLoopOn(false) }
+            if let pill = m.loopPillText {
+                SoftButton(pill, enabled: !m.busy) { m.setLoopOn(false) }
                     .accessibilityIdentifier("loop_pill")
             }
             if let c = nextCourse, !m.busy {
@@ -1049,7 +1055,7 @@ struct ScoreScreen: View {
                     if let rh = r.rhythm { Figure(value: "\(rh)", label: "节奏", size: 28) }
                 }
                 Figure(value: "\(r.overall)", label: "总分", size: compact ? 22 : 28, color: t.accent)
-                Heatmap(errors: Array(r.measureErrors.prefix(m.measures)), loop: m.loop) { m.measureTap($0) }
+                Heatmap(errors: Array(r.measureErrors.prefix(m.measures)), loop: m.loop, numbers: m.numbers) { m.measureTap($0) }
                     .frame(maxWidth: compact ? 240 : 360)
             }
         }
@@ -1324,7 +1330,7 @@ struct ScoreScreen: View {
             }
             Section("段落") {
                 Toggle(isOn: Binding(get: { m.loopOn }, set: { m.setLoopOn($0) })) {
-                    RowLabel("循环小节", summary: m.loopOn && m.measures > 1 ? "第 \(m.loopLo + 1) – \(m.loopHi + 1) 小节" : nil)
+                    RowLabel("循环小节", summary: m.loopOn && m.measures > 1 ? m.numbers.span(m.loopLo, m.loopHi, dash: " – ") : nil)
                 }
                 .disabled(m.measures <= 1 || m.busy)
                 if m.loopOn && m.measures > 1 {
