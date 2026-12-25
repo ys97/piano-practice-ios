@@ -315,6 +315,7 @@ final class ScoreModel: ObservableObject {
     }
 
     func restart(from measure: Int? = nil) {
+        web.scrollToTop()
         jumpMeasure = measure
         rebuild()
     }
@@ -431,7 +432,8 @@ final class ScoreModel: ObservableObject {
             web.color(step, f.expected(step), hit)
             accompanyHold(step, nanos)
             holdAccompanied = true
-            if !timingStatusVisible { status = "按住" }
+            timingStatusStep = nil
+            status = "按住"
             startHoldClock()
             wrongKey = nil
         case .cut:
@@ -610,6 +612,7 @@ final class ScoreModel: ObservableObject {
             playing = []
         case .run:
             passedJustNow = false
+            web.scrollToTop()
             task = Task { await (followMode == .elastic ? runElastic() : runTempo()) }
         case .demo:
             task = Task { await runDemo() }

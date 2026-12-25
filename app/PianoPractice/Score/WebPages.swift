@@ -95,6 +95,8 @@ final class ScoreWeb {
 
     func gotoStep(_ i: Int) { js("gotoStep(\(i))") }
 
+    func scrollToTop() { js("scrollToTop()") }
+
     func color(_ step: Int, _ midis: some Collection<Int>, _ color: String) {
         js("colorNotes(\(step), [\(midis.map(String.init).joined(separator: ","))], \(jsString(color)))")
     }

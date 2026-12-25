@@ -252,8 +252,8 @@ struct TogetherGate {
 }
 
 /// 等待模式: the cursor waits on each step until every expected key of the chosen hands
-/// has been struck. Timing mistakes are counted, but the step still passes. When
-/// `holdFullBeats` is on and every key is still down, the step is held for its beats.
+/// is struck simultaneously and still held; otherwise it stays on this step. When
+/// `holdFullBeats` is on, the step is then held for its beats.
 /// Steps without notes for the chosen hands are skipped, or walked at tempo during a hold.
 /// With `loop` (inclusive measures) it wraps around. Times are milliseconds, passed in.
 final class WaitFollower {
@@ -421,26 +421,25 @@ final class WaitFollower {
         return decide(want, at: at)
     }
 
-    /// Every expected key has been struck: judge togetherness once and pass the step.
+    /// Every expected key has been struck: they must land together and still be held,
+    /// otherwise the cursor stays here until a fresh simultaneous press.
     private func decide(_ want: Set<Int>, at: Double) -> [FollowEvent] {
         var out: [FollowEvent] = []
         let ok = together.together(want)
         let allDown = want.isSubset(of: together.held)
-        if !ok {
+        guard ok && allDown else {
+            together.reset()
             missedSteps.insert(position)
             if timingMistakes.insert(position).inserted {
                 let e = FollowEvent.apart(step: position)
                 mistakes.append(e)
                 out.append(e)
             }
-        }
-        if holdFullBeats && allDown {
-            out.append(beginHold(at: at))
             return out
         }
-        if !ok {
-            lateIgnore = want.subtracting(together.held)
-            lateIgnoreUntil = at + toleranceMs
+        if holdFullBeats {
+            out.append(beginHold(at: at))
+            return out
         }
         out.append(advance())
         return out
@@ -492,6 +491,8 @@ final class WaitFollower {
             }
         }
         together.reset()
+        lateIgnore.removeAll()
+        lateIgnoreUntil = -1
         return .holding(step: position)
     }
 
@@ -519,6 +520,8 @@ final class WaitFollower {
 
     private func finishHold(at: Double) -> [FollowEvent] {
         holding = false
+        lateIgnore.removeAll()
+        lateIgnoreUntil = -1
         keyNeedMs.removeAll()
         walkTarget = -1
         applyPendingSettings()
@@ -611,6 +614,8 @@ final class WaitFollower {
     private func advance() -> FollowEvent {
         let from = position
         together.reset()
+        lateIgnore.removeAll()
+        lateIgnoreUntil = -1
         applyPendingSettings()
         countCorrect(from)
         if let next = nextPlayable(from + 1) {
