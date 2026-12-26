@@ -46,6 +46,13 @@ struct Settings: Equatable, Sendable {
     var mix: Mix {
         Mix(student: 1, otherHand: otherHandMuted ? 0 : Float(otherHandVolume) / 100, teacher: teacherSound ? Float(teacherVolume) / 100 : 0)
     }
+
+    /// The line under 谱面大小 when the score page draws smaller than `scoreZoom` because a whole system of
+    /// the piece would not fit this screen at that size; nil when it draws at `scoreZoom`.
+    static func zoomNote(asked: Int, shown: Int?) -> String? {
+        guard let shown, shown < asked else { return nil }
+        return "屏幕放不下 \(asked)% 的一整行谱，已自动缩小到 \(shown)%"
+    }
 }
 
 /// Entry `index` of `book`'s index.
@@ -82,6 +89,9 @@ final class AppState: ObservableObject {
     @Published private(set) var piece: Piece?
     /// The book shown on the 教程 page.
     @Published private(set) var book: Book
+    /// The score size (%) the score page last drew at: `settings.scoreZoom`, or less where a whole system of
+    /// the piece would not fit the page's height (a landscape phone). Nil until a score is drawn.
+    @Published private(set) var scoreZoomShown: Int?
 
     let input = InputHub()
     let audio = AudioEngine()
@@ -99,6 +109,7 @@ final class AppState: ObservableObject {
         let w = ScoreWeb()
         w.setTeacherVisible(settings.teacherShown)
         w.setZoom(Double(settings.scoreZoom) / 100)
+        w.onShownZoom = { [weak self] z in self?.scoreZoomShown = Int((z * 100).rounded()) }
         return w
     }()
     private(set) var lastLoadedXml: String?

@@ -65,22 +65,28 @@ final class ScoreWeb {
     var onLoaded: (LoadedScore) -> Void = { _ in }
     var onError: (String) -> Void = { _ in }
     var onMeasureTap: (Int) -> Void = { _ in }
+    /// The zoom the page drew at: `zoom`, or less where a whole system would not fit the page's height.
+    var onShownZoom: (Double) -> Void = { _ in }
     private(set) var zoom = 1.0
+    private(set) var shownZoom = 1.0
     private var ready = false
     private var queue: [String] = []
     private let log = Logger(subsystem: "com.nimrc.piano", category: "ScoreWeb")
     let view: WKWebView
 
-    // The page calls Android.pendingXml() and Android.zoom() synchronously, so the shim holds both.
+    // The page calls Android.pendingXml(), Android.zoom() and Android.titleShown() synchronously, so the
+    // shim holds them.
     private static let shim = """
     window.Android = {
-      _xml: "", _zoom: "1",
+      _xml: "", _zoom: "1", _title: "1",
       pendingXml() { return this._xml; },
       zoom() { return this._zoom; },
+      titleShown() { return this._title; },
       onReady() { webkit.messageHandlers.bridge.postMessage({ t: "ready" }); },
       onLoaded(json) { webkit.messageHandlers.bridge.postMessage({ t: "loaded", v: json }); },
       onError(msg) { webkit.messageHandlers.bridge.postMessage({ t: "error", v: String(msg) }); },
       onMeasureTap(m) { webkit.messageHandlers.bridge.postMessage({ t: "tap", v: m }); },
+      onZoom(z) { webkit.messageHandlers.bridge.postMessage({ t: "zoom", v: Number(z) }); },
     };
     """
 
@@ -104,6 +110,9 @@ final class ScoreWeb {
     func clearMarks() { js("clearMarks()") }
 
     func setTeacherVisible(_ visible: Bool) { js("setTeacherVisible(\(visible))") }
+
+    /// Whether the score draws its title block (title, subtitle, composer). Off on a compact-height screen.
+    func setTitleShown(_ shown: Bool) { js("Android._title = '\(shown ? 1 : 0)'; setTitleShown(\(shown))") }
 
     func setZoom(_ z: Double) {
         zoom = min(1.8, max(0.6, z))
@@ -138,6 +147,9 @@ final class ScoreWeb {
             log.error("score page failed: \(m["v"] as? String ?? "", privacy: .public)")
             onError("这份乐谱读不出来。")
         case "tap": onMeasureTap((m["v"] as? NSNumber)?.intValue ?? 0)
+        case "zoom":
+            shownZoom = (m["v"] as? NSNumber)?.doubleValue ?? zoom
+            onShownZoom(shownZoom)
         default: break
         }
     }

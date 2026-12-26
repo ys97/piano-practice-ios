@@ -65,6 +65,8 @@ final class FlowTests: XCTestCase {
         app.keepScreenshot("sheet-pieces", in: self)
         row.tap()
         waitUntil("欢乐颂 is the piece") { piece.text == "欢乐颂" }
+        app.element("sheet_done").tap()
+        waitUntil("the 曲目 sheet closes") { !app.element("sheet_done").exists }
 
         waitForScore(app)
         let progress = app.element("score_progress")

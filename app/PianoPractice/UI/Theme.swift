@@ -422,6 +422,7 @@ struct SheetForm<Content: View>: View {
 /// A stepper row: title, value, − / +.
 struct StepperRow: View {
     let title: String
+    var summary: String? = nil
     @Binding var value: Int
     let range: ClosedRange<Int>
     let step: Int
@@ -429,7 +430,7 @@ struct StepperRow: View {
     var body: some View {
         Stepper(value: $value, in: range, step: step) {
             HStack {
-                Text(title)
+                RowLabel(title, summary: summary)
                 Spacer()
                 Text("\(value)").monospacedDigit().foregroundStyle(.secondary)
             }

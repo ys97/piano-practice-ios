@@ -73,7 +73,8 @@ struct SettingsSheet: View {
                 }
                 .pickerStyle(.segmented)
                 .accessibilityIdentifier("settings_naming")
-                StepperRow(title: "谱面大小 %", value: binding(\.scoreZoom), range: 80...180, step: 10)
+                StepperRow(title: "谱面大小 %", summary: Settings.zoomNote(asked: s.scoreZoom, shown: state.scoreZoomShown),
+                           value: binding(\.scoreZoom), range: 80...180, step: 10)
                 Toggle(isOn: binding(\.preferFlat)) { RowLabel("黑键用降号拼写", summary: "D♭ 而不是 C♯") }
                     .accessibilityIdentifier("settings_prefer_flat")
                 Toggle(isOn: binding(\.showLandmarks)) { RowLabel("锚点辅助线", summary: "C3 · F3 · C4 · G4 · C5") }

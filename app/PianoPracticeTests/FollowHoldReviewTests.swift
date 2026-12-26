@@ -294,7 +294,7 @@ struct FollowHoldReviewTests {
 
     // MARK: 7. together: keep the key that just landed
 
-    @Test func releasedKeyStillCountsAndTheSecondKeyPassesTheStepApart() {
+    @Test func releasedKeyStillCountsAndTheSecondKeyStaysApart() {
         let score = Score(steps: [
             step(0, 0, 0.0, [
                 ScoreNote(midi: 60, hand: .right, duration: 0.25),
@@ -306,13 +306,18 @@ struct FollowHoldReviewTests {
         _ = f.onNoteOff(60, at: 10)
         let done = followEvents(f.onNoteOn(48, at: 100))
         #expect(done.contains(.apart(step: 0)))
-        #expect(done.contains(.finished(from: 0)))
-        #expect(f.finished)
+        #expect(!done.contains(.finished(from: 0)))
+        #expect(!f.finished)
+        #expect(f.position == 0)
         #expect(f.mistakes.count == 1)
         #expect(!f.holding)
+        _ = f.onNoteOff(48, at: 110)
+        _ = f.onNoteOn(60, at: 120)
+        #expect(followEvents(f.onNoteOn(48, at: 130)).contains(.holding(step: 0)))
+        #expect(f.holding)
     }
 
-    @Test func aStaleSecondKeyPassesApartWithoutASecondMistake() {
+    @Test func aStaleSecondKeyStaysApartWithoutASecondMistake() {
         let score = Score(steps: [
             step(0, 0, 0.0, [
                 ScoreNote(midi: 67, hand: .right, duration: 0.25),
@@ -323,9 +328,21 @@ struct FollowHoldReviewTests {
         let f = WaitFollower(score, .right, toleranceMs: tol)
         _ = f.onNoteOn(72, at: 0)
         #expect(followEvents(f.onNoteOn(67, at: 200)).contains(.apart(step: 0)))
-        #expect(f.position == 1)
+        #expect(f.position == 0)
         #expect(f.mistakes.count == 1)
-        #expect(followEvents(f.onNoteOn(64, at: 220)).contains(.advanced(from: 1, to: 2, wrapped: false)) || f.finished)
+        _ = f.onNoteOff(72, at: 210)
+        _ = f.onNoteOff(67, at: 210)
+        _ = f.onNoteOn(72, at: 220)
+        // A second apart on this step counts no second mistake, so it emits no second .apart.
+        #expect(followEvents(f.onNoteOn(67, at: 420)).isEmpty)
+        #expect(f.mistakes.count == 1)
+        #expect(f.position == 0)
+        _ = f.onNoteOff(72, at: 430)
+        _ = f.onNoteOff(67, at: 430)
+        _ = f.onNoteOn(72, at: 440)
+        #expect(followEvents(f.onNoteOn(67, at: 450)).contains(.advanced(from: 0, to: 1, wrapped: false)))
+        #expect(f.position == 1)
+        #expect(followEvents(f.onNoteOn(64, at: 460)).contains(.advanced(from: 1, to: 2, wrapped: false)) || f.finished)
     }
 
     // MARK: 8. cancel hold

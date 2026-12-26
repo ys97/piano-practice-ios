@@ -297,7 +297,7 @@ struct WebPageTests {
         t = HostClock.now()
         play(model, nextMidi, on: t)
         #expect(model.follower?.holding == true)
-        #expect(model.status == "短了", "the timing message stays until the next step passes")
+        #expect(model.status == "按住")
         let nextStudent = try #require(model.follower?.nextStudentStep())
         let holdMs = Int((score.steps[nextStudent].time - score.steps[model.follower!.position].time) * model.msPerWhole) + 40
         #expect(await until(Double(holdMs) / 1000 + 2) { model.follower?.holding == false && (model.follower?.position ?? 0) > 0 })
@@ -864,7 +864,7 @@ struct WebPageTests {
         #expect(model.follower?.holding == true)
         t += 1_000_000_000
         play(model, 62, on: t)
-        #expect(model.status == "短了")
+        #expect(model.status == "按住")
         #expect(model.follower?.position == 1)
         #expect(model.follower?.holding == true, "the next step's hold must survive the short")
         try await Task.sleep(for: .milliseconds(200))
@@ -885,7 +885,7 @@ struct WebPageTests {
         #expect((nextOff ?? 0) > (nextTeacher?.0 ?? 0) + 200, "accompaniment of the next step is not cut")
     }
 
-    @Test func holdOffApartAdvancesAndAccompanimentPlays() async throws {
+    @Test func holdOffApartStaysUntilAFreshPressAndAccompanimentPlays() async throws {
         let xml = """
         <?xml version="1.0" encoding="UTF-8"?>
         <score-partwise version="3.1">
@@ -945,7 +945,12 @@ struct WebPageTests {
         play(model, 64, on: t)
         #expect(model.status == "没同时按")
         #expect(model.follower?.holding == false)
-        #expect((model.follower?.position ?? 0) > 0)
+        #expect(model.follower?.position == 0)
+        model.on(.noteOff(midi: 60, timeNanos: t + 10_000_000, source: .midi))
+        model.on(.noteOff(midi: 64, timeNanos: t + 10_000_000, source: .midi))
+        play(model, 60, on: t + 20_000_000)
+        play(model, 64, on: t + 30_000_000)
+        #expect(model.follower?.position == 1)
         play(model, 67, on: t + 50_000_000)
         #expect(await until(5) { model.lastResult != nil })
         let rec = try #require(model.record.attempts.last?.recording)
@@ -953,7 +958,7 @@ struct WebPageTests {
             if case let .on(_, midi, _, channel) = e, channel == .teacher { return midi }
             return nil
         }
-        #expect(teacherOns.contains(48), "按足拍数 off: apart still plays accompaniment")
+        #expect(teacherOns.contains(48), "按足拍数 off: a passed step still plays accompaniment")
     }
 
     @Test func loopShortAndApartLastStepRecordsBothPasses() async throws {
@@ -1023,7 +1028,7 @@ struct WebPageTests {
         #expect(secondStudent.first == 60, "the wrap key belongs to the new pass")
     }
 
-    @Test func passedTimingMistakeKeepsPlayedColourAndTheRedTag() async throws {
+    @Test func apartTimingMistakeKeepsPlayedColourAndTheRedTag() async throws {
         let xml = """
         <?xml version="1.0" encoding="UTF-8"?>
         <score-partwise version="3.1">
@@ -1062,13 +1067,19 @@ struct WebPageTests {
         t += 300_000_000
         play(model, 64, on: t)
         #expect(model.status == "没同时按")
-        #expect(model.follower?.holding == true)
+        #expect(model.follower?.holding == false)
+        #expect(model.follower?.position == 0)
         let c60 = try await noteColour(web, step: 0, midi: 60)
         let c64 = try await noteColour(web, step: 0, midi: 64)
         #expect(c60?.uppercased().contains("2F8A71") == true || c60?.uppercased().contains("62B9A1") == true,
                 "played notes stay coloured as played, got \(c60 ?? "nil")")
         #expect(c64?.uppercased().contains("2F8A71") == true || c64?.uppercased().contains("62B9A1") == true,
                 "played notes stay coloured as played, got \(c64 ?? "nil")")
+        model.on(.noteOff(midi: 60, timeNanos: t + 10_000_000, source: .midi))
+        model.on(.noteOff(midi: 64, timeNanos: t + 10_000_000, source: .midi))
+        play(model, 60, on: t + 20_000_000)
+        play(model, 64, on: t + 30_000_000)
+        #expect(model.follower?.holding == true)
         try await finishWaitPass(model)
         let result = try #require(model.lastResult ?? model.record.attempts.last?.result)
         #expect(result.hits == result.expected)
@@ -1083,7 +1094,7 @@ struct WebPageTests {
         try await apartThenHoldEndsEarly(cutByNextKey: false)
     }
 
-    /// Chord lands apart and holds; the hold then ends before the early window.
+    /// Chord lands apart and stays; a fresh simultaneous press holds; the hold then ends before the early window.
     private func apartThenHoldEndsEarly(cutByNextKey: Bool) async throws {
         let xml = """
         <?xml version="1.0" encoding="UTF-8"?>
@@ -1144,6 +1155,12 @@ struct WebPageTests {
         t += 300_000_000
         play(model, 64, on: t)
         #expect(model.status == "没同时按")
+        #expect(model.follower?.holding == false)
+        #expect(model.follower?.position == 0)
+        model.on(.noteOff(midi: 60, timeNanos: t + 10_000_000, source: .midi))
+        model.on(.noteOff(midi: 64, timeNanos: t + 10_000_000, source: .midi))
+        play(model, 60, on: t + 20_000_000)
+        play(model, 64, on: t + 30_000_000)
         #expect(model.follower?.holding == true)
         t += 80_000_000
         if cutByNextKey {
@@ -1167,7 +1184,7 @@ struct WebPageTests {
             if case let .off(time, midi, channel) = e, channel == .teacher, midi == 48 { return time }
             return nil
         }.first
-        #expect(firstOn != nil, "the apart step started its accompaniment")
+        #expect(firstOn != nil, "the retried step started its accompaniment")
         #expect((firstOff ?? 9_999) < (firstOn ?? 0) + 800, "old accompaniment is cut in the recording")
         let nextOn = rec.compactMap { e -> Int64? in
             if case let .on(time, midi, _, channel) = e, channel == .teacher, midi == 52 { return time }
@@ -1244,7 +1261,7 @@ struct WebPageTests {
         #expect(result.misses >= 2)
     }
 
-    @Test func lateRestrikeAfterAnApartLoopWrapDoesNotStartTheNewRecording() async throws {
+    @Test func missedChordKeyAfterAnApartLoopStepDoesNotWrap() async throws {
         let xml = """
         <?xml version="1.0" encoding="UTF-8"?>
         <score-partwise version="3.1">
@@ -1290,12 +1307,17 @@ struct WebPageTests {
         play(model, 62, on: t)
         model.on(.noteOff(midi: 62, timeNanos: t + 20_000_000, source: .midi))
         play(model, 65, on: t + 300_000_000)
-        #expect(await until(5) { model.record.attempts.count >= 1 && model.follower?.position == 0 })
+        #expect(model.status == "没同时按")
+        #expect(model.follower?.position == 1)
+        #expect(model.record.attempts.isEmpty)
         play(model, 62, on: t + 340_000_000)
-        #expect(model.follower?.position == 0)
-        #expect(model.follower?.remaining == [60])
+        #expect(model.follower?.position == 1)
         #expect(model.status.hasPrefix("错音") == false)
-        play(model, 60, on: HostClock.now())
+        play(model, 65, on: t + 350_000_000)
+        #expect(model.follower?.holding == true)
+        #expect(await until(5) { model.record.attempts.count >= 1 && model.follower?.position == 0 })
+        t = HostClock.now()
+        play(model, 60, on: t)
         #expect(model.follower?.holding == true)
         #expect(await until(5) { model.follower?.holding == false && model.follower?.position == 1 })
         t = HostClock.now()
@@ -1307,8 +1329,7 @@ struct WebPageTests {
             if case let .on(_, midi, _, channel) = e, channel == .student { return midi }
             return nil
         }
-        #expect(secondStudent.first == 60, "the late re-strike must not start the new pass")
-        #expect(!secondStudent.contains(62) || secondStudent.first == 60)
+        #expect(secondStudent.first == 60, "the wrap starts the new pass on the first step")
     }
 
     /// Tap the printed measure number and return the index `measureAtPoint` reports.
@@ -1506,6 +1527,286 @@ struct WebPageTests {
         #expect(await until(30) { model.loaded != nil && state.piece?.key == "builtin:mary.musicxml" })
         let kept = try await web.view.evaluateJavaScript("colorMarks.length") as? Int
         #expect(kept == 0)
+    }
+
+    // MARK: Fitting the score's height
+
+    /// 跟弹's score area on a landscape iPhone 18 Pro, in points.
+    private static let phoneScore = CGSize(width: 662, height: 174)
+
+    private func pageReady(_ web: ScoreWeb) async throws {
+        var ready = false
+        for _ in 0..<1500 where !ready {
+            ready = (try? await web.view.evaluateJavaScript("typeof fitZoom")) as? String == "function"
+            if !ready { try await Task.sleep(for: .milliseconds(20)) }
+        }
+        try #require(ready)
+    }
+
+    /// Where the cursor's system of the student's part sits, after moving the cursor to `step`:
+    /// its top and bottom in the page's view, and the view's height, in CSS px.
+    private func cursorSystemInView(_ web: ScoreWeb, step: Int) async throws -> (top: Double, bottom: Double, height: Double) {
+        let js = """
+        (function () {
+          gotoStep(\(step));
+          const s = cursorSpan(osmd.cursor.cursorElement.getBoundingClientRect());
+          return [s.top - window.scrollY, s.bottom - window.scrollY, viewportHeight()];
+        })()
+        """
+        let v = try #require(try await web.view.evaluateJavaScript(js) as? [NSNumber]).map(\.doubleValue)
+        return (v[0], v[1], v[2])
+    }
+
+    private func tallestSystemPx(_ web: ScoreWeb) async throws -> Double {
+        try #require(try await web.view.evaluateJavaScript("tallestSpan() * UNIT_PX * osmd.zoom") as? NSNumber).doubleValue
+    }
+
+    @Test func fitZoomKeepsAZoomThatFitsAndCapsOneThatDoesNot() async throws {
+        let web = ScoreWeb()
+        try await show(web.view, Self.phoneScore)
+        defer { web.view.removeFromSuperview() }
+        try await pageReady(web)
+        func fit(_ want: Double, _ units: Double, _ viewport: Double) async throws -> Double {
+            try #require(try await web.view.evaluateJavaScript("fitZoom(\(want), \(units), \(viewport), 6, FIT_FLOOR)") as? NSNumber).doubleValue
+        }
+        // A grand staff with fingering, 16 units, on a phone's 174 pt: 162 / 160 → 1.0, in 0.05 steps.
+        #expect(try await fit(1.8, 16, 174) == 1.0)
+        // The same on an iPad's taller page keeps all of the zoom asked for.
+        #expect(try await fit(1.8, 16, 600) == 1.8)
+        // A single staff, 10 units, fits a phone up to 1.6.
+        #expect(try await fit(1.8, 10, 174) == 1.6)
+        // A tall grand staff (Beyer 67, 23 units) fits a phone only at 0.7, whatever the zoom asked for.
+        #expect(try await fit(1.8, 23, 174) == 0.7)
+        #expect(try await fit(1.0, 23, 174) == 0.7)
+        // Beyer with its teacher part shown, four staves (about 39 units), fits a phone at 0.4.
+        #expect(try await fit(1.8, 39, 174) == 0.4)
+        // Never larger than asked, never smaller than the floor (0.4).
+        #expect(try await fit(1.2, 10, 174) == 1.2)
+        #expect(try await fit(1.8, 60, 174) == 0.4)
+        #expect(try await fit(0.6, 60, 174) == 0.4)
+        // Nothing measured yet (no layout, no page height): the zoom asked for.
+        #expect(try await fit(1.8, 0, 174) == 1.8)
+        #expect(try await fit(1.8, 16, 0) == 1.8)
+    }
+
+    /// On a landscape phone at 180% Twinkle is drawn smaller, so each system's treble and bass staves fit
+    /// the score area, and the cursor's whole system is in view at the start and in later systems.
+    @Test func aZoomedGrandStaffFitsALandscapePhone() async throws {
+        let web = ScoreWeb()
+        try await show(web.view, Self.phoneScore)
+        defer { web.view.removeFromSuperview() }
+        var shown: [Double] = []
+        web.onShownZoom = { shown.append($0) }
+        web.setZoom(1.8)
+        let loaded = try await loadCourse(web, "twinkle.musicxml")
+        let z = try #require(shown.last)
+        #expect(z < 1.8)
+        #expect(z >= 0.6)
+        #expect(web.shownZoom == z)
+        #expect(try await tallestSystemPx(web) <= Self.phoneScore.height - 8)
+        let steps = loaded.score.steps.count
+        for step in [0, steps / 2, steps - 1] {
+            let s = try await cursorSystemInView(web, step: step)
+            #expect(s.top >= 0, "step \(step): the system's top is above the view (\(s.top))")
+            #expect(s.bottom <= s.height, "step \(step): the system's bottom is below the view (\(s.bottom) of \(s.height))")
+        }
+    }
+
+    /// A page tall enough for the zoom asked for (an iPad) draws at all of it.
+    @Test func aTallPageKeepsTheFullZoom() async throws {
+        let web = ScoreWeb()
+        try await show(web.view, CGSize(width: 662, height: 600))
+        defer { web.view.removeFromSuperview() }
+        var shown: [Double] = []
+        web.onShownZoom = { shown.append($0) }
+        web.setZoom(1.8)
+        _ = try await loadCourse(web, "twinkle.musicxml")
+        #expect(shown.last == 1.8)
+    }
+
+    /// Beyer 67 prints fingering over the treble staff: the fitted system includes it, and it is in view.
+    @Test func fingeringOverTheTopStaffStaysInView() async throws {
+        let web = ScoreWeb()
+        try await show(web.view, Self.phoneScore)
+        defer { web.view.removeFromSuperview() }
+        web.setZoom(1.8)
+        let loaded = try await loadCourse(web, "beyer/067.musicxml")
+        // The first system's span reaches well over its top staff line: the fingering and measure numbers.
+        let over = try #require(try await web.view.evaluateJavaScript("""
+        (function () {
+          const sys = osmd.GraphicSheet.MusicPages[0].MusicSystems[0];
+          return sys.StaffLines[0].PositionAndShape.AbsolutePosition.y - systemSpans()[0].top;
+        })()
+        """) as? NSNumber).doubleValue
+        #expect(over > 1.5, "only \(over) units over the top staff")
+        #expect(try await tallestSystemPx(web) <= Self.phoneScore.height - 8)
+        for step in [0, loaded.score.steps.count / 2] {
+            let s = try await cursorSystemInView(web, step: step)
+            #expect(s.top >= 0 && s.bottom <= s.height, "step \(step): \(s.top)…\(s.bottom) of \(s.height)")
+        }
+    }
+
+    /// Beyer 3 with its teacher part shown has four staves a system. On a landscape phone at 180% the whole
+    /// system, the teacher's staves included, fits the score area, and the cursor's whole system is in view.
+    @Test func aSystemWithTheTeacherShownFitsALandscapePhone() async throws {
+        let web = ScoreWeb()
+        try await show(web.view, Self.phoneScore)
+        defer { web.view.removeFromSuperview() }
+        var shown: [Double] = []
+        web.onShownZoom = { shown.append($0) }
+        web.setTeacherVisible(true)
+        web.setZoom(1.8)
+        let loaded = try await loadCourse(web, "beyer/003.musicxml")
+        let staves = try await web.view.evaluateJavaScript("osmd.GraphicSheet.MusicPages[0].MusicSystems[0].StaffLines.length") as? Int
+        #expect(staves == 4)
+        // The span reaches the teacher's bottom staff.
+        let reaches = try await web.view.evaluateJavaScript("""
+        (function () {
+          const lines = osmd.GraphicSheet.MusicPages[0].MusicSystems[0].StaffLines;
+          const last = lines[lines.length - 1];
+          return systemSpans()[0].bottom >= last.PositionAndShape.AbsolutePosition.y + last.StaffHeight;
+        })()
+        """) as? Bool
+        #expect(reaches == true)
+        #expect(try #require(shown.last) < 1.8)
+        #expect(try await tallestSystemPx(web) <= Self.phoneScore.height - 8)
+        let steps = loaded.score.steps.count
+        for step in [0, steps / 2, steps - 1] {
+            let s = try await cursorSystemInView(web, step: step)
+            #expect(s.top >= 0 && s.bottom <= s.height, "step \(step): \(s.top)…\(s.bottom) of \(s.height)")
+        }
+    }
+
+    /// Showing the teacher part draws the score smaller so the taller system fits; hiding it again goes
+    /// back to the larger size.
+    @Test func togglingTheTeacherPartRefitsTheZoom() async throws {
+        let web = ScoreWeb()
+        try await show(web.view, Self.phoneScore)
+        defer { web.view.removeFromSuperview() }
+        var shown: [Double] = []
+        web.onShownZoom = { shown.append($0) }
+        web.setTeacherVisible(false)
+        web.setZoom(1.8)
+        _ = try await loadCourse(web, "beyer/003.musicxml")
+        let hidden = try #require(shown.last)
+        shown.removeAll()
+        web.setTeacherVisible(true)
+        #expect(await until(10) { !shown.isEmpty })
+        let withTeacher = try #require(shown.last)
+        #expect(withTeacher < hidden)
+        #expect(try await tallestSystemPx(web) <= Self.phoneScore.height - 8)
+        let s = try await cursorSystemInView(web, step: 0)
+        #expect(s.top >= 0 && s.bottom <= s.height, "\(s.top)…\(s.bottom) of \(s.height)")
+        shown.removeAll()
+        web.setTeacherVisible(false)
+        #expect(await until(10) { !shown.isEmpty })
+        #expect(shown.last == hidden)
+    }
+
+    /// The texts the score drew (title, composer, tempo marks, fingering, …).
+    private func drawnTexts(_ web: ScoreWeb) async throws -> [String] {
+        try #require(try await web.view.evaluateJavaScript(
+            "Array.from(document.querySelectorAll('#osmd svg text')).map(t => t.textContent)") as? [String])
+    }
+
+    /// With the page scrolled to the top: the first system's top in the view, and the top of the text
+    /// `text` (nil when not drawn), in CSS px.
+    private func topsAtScrollZero(_ web: ScoreWeb, text: String) async throws -> (system: Double, text: Double?) {
+        let js = """
+        (function () {
+          window.scrollTo(0, 0);
+          const host = document.getElementById("osmd");
+          const origin = host.getBoundingClientRect().top + window.scrollY;
+          const system = origin + systemSpans()[0].top * UNIT_PX * osmd.zoom - window.scrollY;
+          const t = Array.from(document.querySelectorAll('#osmd svg text')).find(e => e.textContent === \(jsString(text)));
+          return [system, t ? t.getBoundingClientRect().top : -9999];
+        })()
+        """
+        let v = try #require(try await web.view.evaluateJavaScript(js) as? [NSNumber]).map(\.doubleValue)
+        return (v[0], v[1] == -9999 ? nil : v[1])
+    }
+
+    /// On a landscape phone the score's title block is not drawn: the first system starts at the top of
+    /// the page, where nothing is half cut off, with its tempo mark and fingering; the fit and the cursor's
+    /// line in view still hold. Beyer 3 with and without its teacher part, and 小星星.
+    @Test func aHiddenTitleStartsTheScoreWithItsFirstSystem() async throws {
+        let web = ScoreWeb()
+        try await show(web.view, Self.phoneScore)
+        defer { web.view.removeFromSuperview() }
+        web.setTitleShown(false)
+        web.setZoom(1.8)
+        let cases: [(file: String, teacher: Bool, title: String, composer: String, mark: String?)] = [
+            ("beyer/003.musicxml", true, "拜厄 第3条", "Ferdinand Beyer (Op. 101)", "Moderato"),
+            ("beyer/003.musicxml", false, "拜厄 第3条", "Ferdinand Beyer (Op. 101)", "Moderato"),
+            ("twinkle.musicxml", false, "Twinkle, Twinkle, Little Star", "Traditional", nil),
+        ]
+        for c in cases {
+            web.setTeacherVisible(c.teacher)
+            let loaded = try await loadCourse(web, c.file)
+            let texts = try await drawnTexts(web)
+            #expect(!texts.contains(c.title), "\(c.file)")
+            #expect(!texts.contains(c.composer), "\(c.file)")
+            if let mark = c.mark { #expect(texts.contains(mark), "\(c.file)") }
+            let tops = try await topsAtScrollZero(web, text: c.mark ?? "")
+            #expect(tops.system >= 0 && tops.system < 30, "\(c.file) teacher \(c.teacher): first system at \(tops.system)")
+            if c.mark != nil { #expect(try #require(tops.text) >= 0, "\(c.file)") }
+            #expect(try await tallestSystemPx(web) <= Self.phoneScore.height - 8, "\(c.file)")
+            let steps = loaded.score.steps.count
+            for step in [0, steps / 2, steps - 1] {
+                let s = try await cursorSystemInView(web, step: step)
+                #expect(s.top >= 0 && s.bottom <= s.height, "\(c.file) step \(step): \(s.top)…\(s.bottom) of \(s.height)")
+            }
+            // Back at the first step, the page is at the top again with no title above the first line.
+            let first = try await cursorSystemInView(web, step: 0)
+            #expect(first.top >= 0 && first.top < 30, "\(c.file): first line at \(first.top)")
+        }
+    }
+
+    /// The title block is drawn by default (an iPad) and goes and comes back with setTitleShown, which
+    /// re-renders the loaded score; the first system moves up when it goes.
+    @Test func togglingTheTitleRerendersTheScore() async throws {
+        let web = ScoreWeb()
+        try await show(web.view, CGSize(width: 1000, height: 600))
+        defer { web.view.removeFromSuperview() }
+        web.setTeacherVisible(false)
+        _ = try await loadCourse(web, "beyer/003.musicxml")
+        #expect(try await drawnTexts(web).contains("拜厄 第3条"))
+        #expect(try await drawnTexts(web).contains("Ferdinand Beyer (Op. 101)"))
+        let withTitle = try await topsAtScrollZero(web, text: "Moderato")
+        web.setTitleShown(false)
+        var gone = false
+        for _ in 0..<250 where !gone {
+            gone = try await !drawnTexts(web).contains("拜厄 第3条")
+            if !gone { try await Task.sleep(for: .milliseconds(20)) }
+        }
+        #expect(gone)
+        #expect(try await !drawnTexts(web).contains("Ferdinand Beyer (Op. 101)"))
+        let without = try await topsAtScrollZero(web, text: "Moderato")
+        #expect(without.system < withTitle.system - 20, "\(without.system) vs \(withTitle.system)")
+        #expect(try #require(without.text) >= 0)
+        web.setTitleShown(true)
+        var back = false
+        for _ in 0..<250 where !back {
+            back = try await drawnTexts(web).contains("拜厄 第3条")
+            if !back { try await Task.sleep(for: .milliseconds(20)) }
+        }
+        #expect(back)
+    }
+
+    /// A single-staff piece keeps more of the zoom on a phone than a grand staff does.
+    @Test func aSingleStaffKeepsMoreOfTheZoom() async throws {
+        let web = ScoreWeb()
+        try await show(web.view, Self.phoneScore)
+        defer { web.view.removeFromSuperview() }
+        var shown: [Double] = []
+        web.onShownZoom = { shown.append($0) }
+        web.setZoom(1.8)
+        _ = try await loadCourse(web, "twinkle.musicxml")
+        let grand = try #require(shown.last)
+        _ = try await loadCourse(web, "beyer/prep-01.musicxml")
+        let single = try #require(shown.last)
+        #expect(single > grand)
+        #expect(try await tallestSystemPx(web) <= Self.phoneScore.height - 8)
     }
 
     /// Twinkle's first note is a quarter, so `noteColour` reads the stem (`fill="none"`).

@@ -971,13 +971,18 @@ struct ScoreScreen: View {
             }
             Keyboard(state: state, low: low, high: high, marks: marks, height: 120, glyphs: glyphs)
         }
-        .onAppear { m.attach(t) }
+        .onAppear {
+            // A landscape phone has no room for the score's own title; the top bar names the piece.
+            state.scoreWeb.setTitleShown(!compact)
+            m.attach(t)
+        }
         .onDisappear { m.detach() }
         .onChangeCompat(of: state.piece?.key) { _ in m.pieceChanged() }
         .onChangeCompat(of: t) { nt in m.theme(nt) }
         .onChangeCompat(of: s.scoreZoom) { z in state.scoreWeb.setZoom(Double(z) / 100) }
         .onChangeCompat(of: s.showHands) { _ in m.syncRobot() }
         .onChangeCompat(of: s.teacherShown) { v in state.scoreWeb.setTeacherVisible(v) }
+        .onChangeCompat(of: compact) { c in state.scoreWeb.setTitleShown(!c) }
         .onChangeCompat(of: s.checkDuration) { _ in m.followSettingsChanged() }
         .onChangeCompat(of: s.timingTolerance) { _ in m.followSettingsChanged() }
         .onInput(state.input) { model.on($0) }

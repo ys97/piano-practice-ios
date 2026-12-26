@@ -246,25 +246,31 @@ struct WaitFollowerTests {
         #expect(f.onNoteOn(67, at: 50) == [.advanced(from: 2, to: 4, wrapped: false)])
     }
 
-    @Test func chordOutsideToleranceIsApartAndStillPasses() {
+    @Test func chordOutsideToleranceIsApartAndStays() {
         let f = WaitFollower(score, .right, toleranceMs: 180)
         _ = f.onNoteOn(60)
         _ = f.onNoteOn(64)
         #expect(f.onNoteOn(72, at: 0) == [.partial(step: 2, remaining: [67])])
-        #expect(f.onNoteOn(67, at: 200) == [.apart(step: 2), .advanced(from: 2, to: 4, wrapped: false)])
-        #expect(f.position == 4)
+        #expect(f.onNoteOn(67, at: 200) == [.apart(step: 2)])
+        #expect(f.position == 2)
         #expect(f.mistakes.count == 1)
+        #expect(f.onNoteOn(72, at: 220) == [.partial(step: 2, remaining: [67])])
+        #expect(f.onNoteOn(67, at: 230) == [.advanced(from: 2, to: 4, wrapped: false)])
+        #expect(f.position == 4)
     }
 
-    @Test func firstChordKeyReleasedBeforeTheSecondIsApartAndStillPasses() {
+    @Test func firstChordKeyReleasedBeforeTheSecondIsApartAndStays() {
         let f = WaitFollower(score, .right, toleranceMs: 180)
         _ = f.onNoteOn(60)
         _ = f.onNoteOn(64)
         _ = f.onNoteOn(72, at: 0)
         _ = f.onNoteOff(72, at: 20)
-        #expect(f.onNoteOn(67, at: 40) == [.apart(step: 2), .advanced(from: 2, to: 4, wrapped: false)])
-        #expect(f.position == 4)
+        #expect(f.onNoteOn(67, at: 40) == [.apart(step: 2)])
+        #expect(f.position == 2)
         #expect(f.mistakes.count == 1)
+        #expect(f.onNoteOn(72, at: 50) == [.partial(step: 2, remaining: [67])])
+        #expect(f.onNoteOn(67, at: 60) == [.advanced(from: 2, to: 4, wrapped: false)])
+        #expect(f.position == 4)
     }
 
     @Test func wrongKeysAreRecordedAndDoNotAdvance() {

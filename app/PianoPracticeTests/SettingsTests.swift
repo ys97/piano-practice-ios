@@ -4,6 +4,15 @@ import Testing
 
 @MainActor
 struct SettingsTests {
+    /// 谱面大小 says when the score is drawn smaller than asked, and by how much; it says nothing otherwise.
+    @Test func zoomNoteOnlyWhenTheScoreIsDrawnSmaller() {
+        #expect(Settings.zoomNote(asked: 180, shown: nil) == nil)
+        #expect(Settings.zoomNote(asked: 180, shown: 180) == nil)
+        #expect(Settings.zoomNote(asked: 100, shown: 100) == nil)
+        #expect(Settings.zoomNote(asked: 180, shown: 70) == "屏幕放不下 180% 的一整行谱，已自动缩小到 70%")
+        #expect(Settings.zoomNote(asked: 100, shown: 90) == "屏幕放不下 100% 的一整行谱，已自动缩小到 90%")
+    }
+
     @Test func teacherTogglesDefaultOffAndIgnoreOldKeys() {
         let suite = "settings-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!

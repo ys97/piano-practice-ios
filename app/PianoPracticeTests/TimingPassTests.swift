@@ -23,7 +23,8 @@ private func isShort(_ events: [FollowEvent]) -> Bool {
     events.contains { if case .short = $0 { true } else { false } }
 }
 
-/// Timing mistakes are counted and shown, but they never hold the student back.
+/// In 等待, an apart chord counts one mistake and the cursor stays until a fresh simultaneous press.
+/// A hold released early (短了) still counts a mistake and moves on.
 struct TimingPassWaitTests {
     let msPerWhole = 2000.0
     let tol = 180.0
@@ -61,31 +62,30 @@ struct TimingPassWaitTests {
         WaitFollower(score, hands, loop: loop, toleranceMs: tol, holdFullBeats: true, msPerWhole: msPerWhole)
     }
 
-    @Test func chordThreeHundredMsApartAllDownCountsApartThenHoldsAndAdvancesOnTime() {
+    @Test func chordThreeHundredMsApartAllDownCountsApartAndStays() {
         let f = hold(chord())
         _ = f.onNoteOn(60, at: 0)
         let done = followEvents(f.onNoteOn(64, at: 300))
         #expect(isApart(done))
-        #expect(done.contains(.holding(step: 0)))
-        #expect(f.holding)
+        #expect(!done.contains(.holding(step: 0)))
+        #expect(!f.holding)
         #expect(f.position == 0)
         #expect(f.mistakes.filter { if case .apart = $0 { true } else { false } }.count == 1)
-        #expect(f.tick(at: 300 + 499).isEmpty)
-        #expect(f.tick(at: 300 + 500).contains(.advanced(from: 0, to: 1, wrapped: false)))
-        #expect(f.position == 1)
+        #expect(f.tick(at: 800).isEmpty)
+        #expect(f.position == 0)
         #expect(f.correctSteps == 0)
     }
 
-    @Test func chordThreeHundredMsApartWithTheFirstKeyAlreadyUpAdvancesAtOnce() {
+    @Test func chordThreeHundredMsApartWithTheFirstKeyAlreadyUpStays() {
         let f = hold(chord())
         _ = f.onNoteOn(60, at: 0)
         _ = f.onNoteOff(60, at: 20)
         let done = followEvents(f.onNoteOn(64, at: 300))
         #expect(isApart(done))
-        #expect(done.contains(.advanced(from: 0, to: 1, wrapped: false)))
+        #expect(!done.contains(.advanced(from: 0, to: 1, wrapped: false)))
         #expect(!done.contains(.holding(step: 0)))
         #expect(!f.holding)
-        #expect(f.position == 1)
+        #expect(f.position == 0)
         #expect(f.mistakes.filter { if case .apart = $0 { true } else { false } }.count == 1)
     }
 
@@ -129,16 +129,16 @@ struct TimingPassWaitTests {
         #expect(f.finished)
     }
 
-    @Test func apartThenReleasedEarlyCountsOneMistake() {
+    @Test func apartThenReleasedEarlyCountsOneMistakeAndStays() {
         let f = hold(chord())
         _ = f.onNoteOn(60, at: 0)
         let done = followEvents(f.onNoteOn(64, at: 300))
         #expect(isApart(done))
-        #expect(f.holding)
+        #expect(!f.holding)
         let released = followEvents(f.onNoteOff(60, at: 320))
-        #expect(isShort(released) == false, "an apart step that is then released early adds no second mistake")
-        #expect(released.contains(.advanced(from: 0, to: 1, wrapped: false)))
-        #expect(f.position == 1)
+        #expect(isShort(released) == false, "releasing after an apart press is not a hold short")
+        #expect(!released.contains(.advanced(from: 0, to: 1, wrapped: false)))
+        #expect(f.position == 0)
         #expect(!f.holding)
         #expect(f.mistakes.count == 1)
         #expect(f.mistakes.contains { if case .apart = $0 { true } else { false } })
@@ -158,8 +158,8 @@ struct TimingPassWaitTests {
         #expect(f.mistakes.count == 1)
     }
 
-    @Test func lateRestrikeOfAKeyThatWasUpWhenTheStepPassedIsIgnored() {
-        // do alone, let go, then mi and do 20 ms apart: mi completes the step.
+    @Test func missedChordKeyStruckRightAwayIsNotSwallowed() {
+        // do alone, let go, then mi: apart. Pressing do again must count on this step.
         let score = Score(steps: [
             step(0, 0, 0.0, [
                 ScoreNote(midi: 60, hand: .right, duration: 0.25),
@@ -170,15 +170,20 @@ struct TimingPassWaitTests {
         let f = hold(score)
         _ = f.onNoteOn(60, at: 0)
         _ = f.onNoteOff(60, at: 10)
-        _ = f.onNoteOn(64, at: 100)
-        #expect(f.position == 1)
-        #expect(followEvents(f.onNoteOn(60, at: 120)) == [.ignored])
-        #expect(f.position == 1)
+        #expect(isApart(followEvents(f.onNoteOn(64, at: 100))))
+        #expect(f.position == 0)
+        let again = followEvents(f.onNoteOn(60, at: 120))
+        #expect(again != [.ignored])
+        #expect(again.contains(.holding(step: 0)) || again.contains(.partial(step: 0, remaining: [64])))
         #expect(f.mistakes.filter { if case .wrong = $0 { true } else { false } }.isEmpty)
-        #expect(followEvents(f.onNoteOn(67, at: 140)).contains(.holding(step: 1)))
+        if !f.holding {
+            #expect(followEvents(f.onNoteOn(64, at: 130)).contains(.holding(step: 0)))
+        }
+        #expect(f.holding)
+        #expect(f.position == 0)
     }
 
-    @Test func lateRestrikeIsIgnoredEvenWhenTheNextStepHasTheSameKeys() {
+    @Test func missedChordKeyStruckRightAwayCountsEvenWhenTheNextStepHasTheSameKeys() {
         let score = Score(steps: [
             step(0, 0, 0.0, [
                 ScoreNote(midi: 60, hand: .right, duration: 0.25),
@@ -192,12 +197,12 @@ struct TimingPassWaitTests {
         let f = hold(score)
         _ = f.onNoteOn(60, at: 0)
         _ = f.onNoteOff(60, at: 10)
-        _ = f.onNoteOn(64, at: 100)
-        #expect(f.position == 1)
-        #expect(followEvents(f.onNoteOn(60, at: 120)) == [.ignored])
-        #expect(f.remaining == [60, 64])
-        #expect(f.position == 1)
-        #expect(!f.holding)
+        #expect(isApart(followEvents(f.onNoteOn(64, at: 100))))
+        #expect(f.position == 0)
+        let again = followEvents(f.onNoteOn(60, at: 120))
+        #expect(again != [.ignored])
+        #expect(f.position == 0)
+        #expect(!f.holding || f.remaining.isEmpty)
     }
 
     @Test func shortLastStepOfAPieceFinishesByReleaseAndByEarlyKey() {
@@ -227,7 +232,7 @@ struct TimingPassWaitTests {
         #expect(byKey.finished)
     }
 
-    @Test func apartLastStepOfAPieceFinishes() {
+    @Test func apartLastStepOfAPieceStaysUntilAFreshPress() {
         let score = Score(steps: [
             step(0, 0, 0.0, [
                 ScoreNote(midi: 60, hand: .right, duration: 0.25),
@@ -238,16 +243,23 @@ struct TimingPassWaitTests {
         _ = down.onNoteOn(60, at: 0)
         let held = followEvents(down.onNoteOn(64, at: 300))
         #expect(isApart(held))
-        #expect(held.contains(.holding(step: 0)))
-        #expect(down.tick(at: 300 + 500).contains(.finished(from: 0)))
+        #expect(!held.contains(.holding(step: 0)))
+        #expect(!down.finished)
+        #expect(down.tick(at: 800).isEmpty)
+        _ = down.onNoteOff(60, at: 810)
+        _ = down.onNoteOff(64, at: 810)
+        _ = down.onNoteOn(60, at: 820)
+        #expect(followEvents(down.onNoteOn(64, at: 830)).contains(.holding(step: 0)))
+        #expect(down.tick(at: 830 + 500).contains(.finished(from: 0)))
 
         let up = hold(score)
         _ = up.onNoteOn(60, at: 0)
         _ = up.onNoteOff(60, at: 10)
         let gone = followEvents(up.onNoteOn(64, at: 300))
         #expect(isApart(gone))
-        #expect(gone.contains(.finished(from: 0)))
-        #expect(up.finished)
+        #expect(!gone.contains(.finished(from: 0)))
+        #expect(!up.finished)
+        #expect(up.position == 0)
     }
 
     @Test func shortAndApartLastStepOfALoopWrapByReleaseAndByEarlyKey() {
@@ -286,20 +298,32 @@ struct TimingPassWaitTests {
         _ = apart.tick(at: 500)
         _ = apart.onNoteOn(62, at: 500)
         _ = apart.onNoteOff(62, at: 510)
-        let passed = followEvents(apart.onNoteOn(65, at: 800))
-        #expect(isApart(passed))
-        #expect(passed.contains(.advanced(from: 1, to: 0, wrapped: true)))
+        let stayed = followEvents(apart.onNoteOn(65, at: 800))
+        #expect(isApart(stayed))
+        #expect(!stayed.contains(.advanced(from: 1, to: 0, wrapped: true)))
+        #expect(apart.position == 1)
+        _ = apart.onNoteOff(65, at: 810)
+        _ = apart.onNoteOn(62, at: 820)
+        let retry = followEvents(apart.onNoteOn(65, at: 830))
+        #expect(retry.contains(.holding(step: 1)))
+        #expect(apart.tick(at: 830 + 500).contains(.advanced(from: 1, to: 0, wrapped: true)))
         #expect(apart.position == 0)
     }
 
-    @Test func holdOffApartAdvancesAndWouldPlayAccompaniment() {
+    @Test func holdOffApartStaysAndAFreshPressAdvances() {
         let f = WaitFollower(chord(), .right, toleranceMs: tol, holdFullBeats: false, msPerWhole: msPerWhole)
         _ = f.onNoteOn(60, at: 0)
         let done = followEvents(f.onNoteOn(64, at: 300))
         #expect(isApart(done))
-        #expect(done.contains(.advanced(from: 0, to: 1, wrapped: false)))
+        #expect(!done.contains(.advanced(from: 0, to: 1, wrapped: false)))
         #expect(!f.holding)
+        #expect(f.position == 0)
+        _ = f.onNoteOff(60, at: 310)
+        _ = f.onNoteOff(64, at: 310)
+        _ = f.onNoteOn(60, at: 320)
+        #expect(followEvents(f.onNoteOn(64, at: 330)).contains(.advanced(from: 0, to: 1, wrapped: false)))
         #expect(f.position == 1)
+        #expect(!f.holding)
     }
 
     @Test func skipDoesNotCountAsACorrectStep() {
@@ -319,7 +343,7 @@ struct TimingPassWaitTests {
         #expect(f.correctSteps == 2)
     }
 
-    @Test func lateRestrikeAfterAnApartLoopWrapIsIgnored() {
+    @Test func missedChordKeyAfterAnApartLoopStepIsNotSwallowed() {
         let score = Score(steps: [
             step(0, 0, 0.0, [ScoreNote(midi: 60, hand: .right, duration: 0.25)]),
             step(1, 0, 0.25, [
@@ -332,16 +356,15 @@ struct TimingPassWaitTests {
         _ = f.tick(at: 500)
         _ = f.onNoteOn(62, at: 500)
         _ = f.onNoteOff(62, at: 510)
-        let passed = followEvents(f.onNoteOn(65, at: 800))
-        #expect(isApart(passed))
-        #expect(passed.contains(.advanced(from: 1, to: 0, wrapped: true)))
-        #expect(f.position == 0)
-        #expect(followEvents(f.onNoteOn(62, at: 820)) == [.ignored])
-        #expect(f.position == 0)
-        #expect(f.remaining == [60])
+        #expect(isApart(followEvents(f.onNoteOn(65, at: 800))))
+        #expect(f.position == 1)
+        let again = followEvents(f.onNoteOn(62, at: 820))
+        #expect(again != [.ignored])
+        #expect(f.position == 1)
+        #expect(f.remaining == [65] || f.holding)
     }
 
-    @Test func skipStillClearsLateIgnore() {
+    @Test func skipAfterAnApartPressMovesOnAndDoesNotIgnoreTheOldKey() {
         let score = Score(steps: [
             step(0, 0, 0.0, [
                 ScoreNote(midi: 60, hand: .right, duration: 0.25),
@@ -353,7 +376,9 @@ struct TimingPassWaitTests {
         let f = hold(score)
         _ = f.onNoteOn(60, at: 0)
         _ = f.onNoteOff(60, at: 10)
-        _ = f.onNoteOn(64, at: 100)
+        #expect(isApart(followEvents(f.onNoteOn(64, at: 100))))
+        #expect(f.position == 0)
+        _ = f.skip()
         #expect(f.position == 1)
         _ = f.skip()
         #expect(f.position == 2)
@@ -390,8 +415,8 @@ struct TimingPassWaitTests {
             var guardCount = 0
             while !f.finished {
                 guardCount += 1
-                #expect(guardCount < 80, "trial \(trial) stuck at \(f.position)")
-                if guardCount >= 80 { break }
+                #expect(guardCount < 200, "trial \(trial) stuck at \(f.position)")
+                if guardCount >= 200 { break }
                 if f.holding {
                     let roll = rng.next() % 3
                     if roll == 0 {
@@ -400,7 +425,7 @@ struct TimingPassWaitTests {
                         let before = f.position
                         let events = followEvents(f.onNoteOff(key, at: t))
                         if isShort(events) {
-                            #expect(f.finished || f.position != before, "a timing mistake must not leave the cursor on the same step")
+                            #expect(f.finished || f.position != before, "短了 still moves the cursor on")
                         }
                     } else if roll == 1, let next = f.nextStudentStep() {
                         t += 30
@@ -421,9 +446,21 @@ struct TimingPassWaitTests {
                 t += Double((rng.next() % 400) + 1)
                 let before = f.position
                 let events = followEvents(f.onNoteOn(midi, at: t))
-                if isApart(events) || isShort(events) {
+                if isApart(events) {
+                    #expect(f.position == before && !f.holding,
+                            "trial \(trial) apart must leave the cursor on \(before)")
+                    t += 5
+                    for key in score.expected(score.steps[f.position], .right) {
+                        _ = f.onNoteOff(key, at: t)
+                    }
+                    t += 10
+                    let keys = score.expected(score.steps[f.position], .right).sorted()
+                    for (i, key) in keys.enumerated() {
+                        _ = f.onNoteOn(key, at: t + Double(i) * 10)
+                    }
+                } else if isShort(events) {
                     #expect(f.finished || f.position != before || f.holding,
-                            "trial \(trial) timing mistake left the cursor on \(before)")
+                            "trial \(trial) 短了 left the cursor on \(before)")
                 }
                 if rng.next() % 2 == 0 {
                     t += 5
