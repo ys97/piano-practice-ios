@@ -467,6 +467,17 @@ function clearTags() {
   tags.clear();
 }
 
+// Removes one tag kind from a step (e.g. a wrong mark once the step has passed).
+function untag(step, kind) {
+  const key = kind + ":" + step;
+  tagSpecs.delete(key);
+  const el = tags.get(key);
+  if (el) {
+    el.remove();
+    tags.delete(key);
+  }
+}
+
 function clearMarks() {
   clearTags();
   tagSpecs.clear();

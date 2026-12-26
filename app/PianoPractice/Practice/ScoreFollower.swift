@@ -271,8 +271,8 @@ final class WaitFollower {
     private(set) var walkPosition = -1
     private(set) var finished = false
     private(set) var holding = false
-    private var together: TogetherGate
     private var down: Set<Int> = []
+    private var downAt: [Int: Double] = [:]
     private(set) var mistakes: [FollowEvent] = []
     private(set) var correctSteps = 0
     private var missedSteps = Set<Int>()
@@ -308,7 +308,6 @@ final class WaitFollower {
         self.toleranceMs = toleranceMs
         self.holdFullBeats = holdFullBeats
         self.msPerWhole = msPerWhole
-        together = TogetherGate(toleranceMs: toleranceMs)
         range = score.stepRange(loop)
         position = firstPlayable() ?? -1
         walkPosition = position
@@ -324,15 +323,12 @@ final class WaitFollower {
     }
 
     func setToleranceMs(_ v: Double) {
-        if holding { pendingToleranceMs = v } else {
-            toleranceMs = v
-            together.toleranceMs = v
-        }
+        if holding { pendingToleranceMs = v } else { toleranceMs = v }
     }
 
     var cursor: Int { holding && walkPosition >= 0 ? walkPosition : position }
 
-    var remaining: Set<Int> { position < 0 || holding ? [] : expected(position).subtracting(together.played) }
+    var remaining: Set<Int> { position < 0 || holding ? [] : expected(position).subtracting(down) }
 
     func expected(_ index: Int) -> Set<Int> {
         guard score.steps.indices.contains(index) else { return [] }
@@ -344,6 +340,7 @@ final class WaitFollower {
 
     func onNoteOn(_ midi: Int, at: Double = 0) -> [FollowEvent] {
         down.insert(midi)
+        downAt[midi] = at
         if finished { return [.ignored] }
         checkGates(at: at)
         if gateLocked {
@@ -366,7 +363,7 @@ final class WaitFollower {
 
     func onNoteOff(_ midi: Int, at: Double = 0) -> [FollowEvent] {
         down.remove(midi)
-        together.release(midi)
+        downAt.removeValue(forKey: midi)
         if finished { return [checkSpanning(midi, at: at)] }
         checkGates(at: at)
         if var gate = gates[midi] {
@@ -378,7 +375,6 @@ final class WaitFollower {
                 holding = false
                 walkPosition = position
                 walkTarget = -1
-                together.reset()
                 keyNeedMs.removeAll()
                 missedSteps.insert(gate.step)
                 applyPendingSettings()
@@ -391,8 +387,10 @@ final class WaitFollower {
                 // The step's own keys were played; move the cursor to the blocked next step
                 // so re-pressing the gate key lets the student continue without replaying them.
                 if gate.step == position, let next = nextPlayable(position + 1) {
+                    let from = position
                     position = next
                     walkPosition = next
+                    out.append(.advanced(from: from, to: next, wrapped: false))
                 }
                 return out
             }
@@ -436,7 +434,6 @@ final class WaitFollower {
         walkPosition = position
         walkTarget = -1
         keyNeedMs.removeAll()
-        together.reset()
         gates.removeAll()
         gateLocked = false
         applyPendingSettings()
@@ -446,7 +443,6 @@ final class WaitFollower {
     func skip() -> FollowEvent {
         holding = false
         walkPosition = position
-        together.reset()
         keyNeedMs.removeAll()
         lateIgnore.removeAll()
         spanning.removeAll()
@@ -461,7 +457,6 @@ final class WaitFollower {
         if let v = pendingHoldFullBeats { holdFullBeats = v; pendingHoldFullBeats = nil }
         if let v = pendingToleranceMs {
             toleranceMs = v
-            together.toleranceMs = v
             pendingToleranceMs = nil
         }
     }
@@ -475,28 +470,26 @@ final class WaitFollower {
             missedSteps.insert(position)
             return [e]
         }
-        together.press(midi, at: at)
-        if !together.allStruck(want) {
+        // A key already held counts as played: only keys physically down make up the chord.
+        guard want.isSubset(of: down) else {
             return [.partial(step: position, remaining: remaining)]
         }
         return decide(want, at: at)
     }
 
-    /// Every expected key has been struck: they must land together and still be held,
-    /// otherwise the cursor stays here until a fresh simultaneous press.
+    /// Every expected key is down. Keys that landed apart still count once as 没同时按,
+    /// but the step goes on: a crude chord must never lock the student in place.
     private func decide(_ want: Set<Int>, at: Double) -> [FollowEvent] {
         var out: [FollowEvent] = []
-        let ok = together.together(want)
-        let allDown = want.isSubset(of: together.held)
-        guard ok && allDown else {
-            together.reset()
+        let times = want.compactMap { downAt[$0] }
+        let spread = (times.max() ?? at) - (times.min() ?? at)
+        if spread > toleranceMs + 1e-9 {
             missedSteps.insert(position)
             if timingMistakes.insert(position).inserted {
                 let e = FollowEvent.apart(step: position)
                 mistakes.append(e)
                 out.append(e)
             }
-            return out
         }
         if holdFullBeats {
             out.append(beginHold(at: at))
@@ -510,7 +503,6 @@ final class WaitFollower {
         holding = false
         walkPosition = position
         walkTarget = -1
-        together.reset()
         keyNeedMs.removeAll()
         spanning = spanning.filter { $0.value.step != position }
         missedSteps.insert(position)
@@ -558,7 +550,6 @@ final class WaitFollower {
                 }
             }
         }
-        together.reset()
         lateIgnore.removeAll()
         lateIgnoreUntil = -1
         return .holding(step: position)
@@ -702,7 +693,6 @@ final class WaitFollower {
 
     private func advance() -> FollowEvent {
         let from = position
-        together.reset()
         lateIgnore.removeAll()
         lateIgnoreUntil = -1
         applyPendingSettings()

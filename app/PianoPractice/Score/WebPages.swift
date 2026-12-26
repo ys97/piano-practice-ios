@@ -107,6 +107,8 @@ final class ScoreWeb {
 
     func tag(_ step: Int, _ kind: String, _ text: String) { js("tag(\(step), \(jsString(kind)), \(jsString(text)))") }
 
+    func untag(_ step: Int, _ kind: String) { js("untag(\(step), \(jsString(kind)))") }
+
     func clearMarks() { js("clearMarks()") }
 
     func setTeacherVisible(_ visible: Bool) { js("setTeacherVisible(\(visible))") }
