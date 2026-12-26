@@ -436,7 +436,6 @@ final class ScoreModel: ObservableObject {
             if status.hasPrefix("错音") { status = "" }
         case let .holding(step):
             web.color(step, f.expected(step), hit)
-            web.untag(step, "wrong")
             accompanyHold(step, nanos)
             holdAccompanied = true
             timingStatusStep = nil
@@ -448,7 +447,6 @@ final class ScoreModel: ObservableObject {
             holdAccompanied = false
         case let .advanced(from, to, wrapped):
             if !skipping { web.color(from, f.expected(from), hit) }
-            web.untag(from, "wrong")
             scoreStepOnce(from)
             // A hold already started this step's accompaniment; a later setting change must not play it again.
             if !holdAccompanied && follower?.holdFullBeats != true { accompanyWait(from, wrapped ? nil : to, nanos) }
@@ -499,20 +497,19 @@ final class ScoreModel: ObservableObject {
             wrongKey = nil
         case let .short(step, m):
             web.color(step, f.expected(step), hit)
-            web.tag(step, "wrong", "短了")
+            web.tag(step, "short", "短了", midi: m)
             scorer?.wrong(step)
             status = "短了"
             timingStatusStep = step
             wrongKey = m
         case let .spanShort(step, m):
-            web.tag(step, "wrong", "短了")
+            web.tag(step, "short", "短了", midi: m)
             scorer?.wrong(step)
             status = "短了"
             timingStatusStep = step
             wrongKey = m
         case let .finished(from):
             if !skipping { web.color(from, f.expected(from), hit) }
-            web.untag(from, "wrong")
             scoreStepOnce(from)
             if !holdAccompanied && follower?.holdFullBeats != true { accompanyWait(from, nil, nanos) }
             holdAccompanied = false

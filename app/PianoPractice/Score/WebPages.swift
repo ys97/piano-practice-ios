@@ -105,9 +105,13 @@ final class ScoreWeb {
         js("colorNotes(\(step), [\(midis.map(String.init).joined(separator: ","))], \(jsString(color)))")
     }
 
-    func tag(_ step: Int, _ kind: String, _ text: String) { js("tag(\(step), \(jsString(kind)), \(jsString(text)))") }
-
-    func untag(_ step: Int, _ kind: String) { js("untag(\(step), \(jsString(kind)))") }
+    func tag(_ step: Int, _ kind: String, _ text: String, midi: Int? = nil) {
+        if let midi {
+            js("tag(\(step), \(jsString(kind)), \(jsString(text)), \(midi))")
+        } else {
+            js("tag(\(step), \(jsString(kind)), \(jsString(text)))")
+        }
+    }
 
     func clearMarks() { js("clearMarks()") }
 

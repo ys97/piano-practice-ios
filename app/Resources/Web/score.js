@@ -414,48 +414,66 @@ function colorNotes(step, midis, color) {
   paint(step, midis, color);
 }
 
-// Top and bottom of a step's notes, relative to the wrapper.
-function anchor(step) {
+// Top and bottom of a step's notes (or of one note, when midi is given), relative to the wrapper.
+function anchor(step, midi) {
   const wrap = document.getElementById("wrap").getBoundingClientRect();
-  let top = null;
-  let bottom = null;
-  for (const g of gnotes[step] || []) {
-    if (!g || !g.sourceNote || !isStudent(g.sourceNote)) continue;
-    const el = g.getSVGGElement && g.getSVGGElement();
-    if (!el) continue;
-    const r = el.getBoundingClientRect();
-    if (!top || r.top < top.top) top = r;
-    if (!bottom || r.bottom > bottom.bottom) bottom = r;
+  function bounds(list) {
+    let top = null;
+    let bottom = null;
+    for (const g of list) {
+      if (!g || !g.sourceNote || !isStudent(g.sourceNote)) continue;
+      const el = g.getSVGGElement && g.getSVGGElement();
+      if (!el) continue;
+      const r = el.getBoundingClientRect();
+      if (!top || r.top < top.top) top = r;
+      if (!bottom || r.bottom > bottom.bottom) bottom = r;
+    }
+    return top ? { top, bottom } : null;
   }
-  if (!top && step === cur && osmd.cursor.cursorElement) top = bottom = osmd.cursor.cursorElement.getBoundingClientRect();
-  if (!top) return null;
-  return { x: top.left - wrap.left + top.width / 2, top: top.top - wrap.top, bottom: bottom.bottom - wrap.top };
+  let b = null;
+  if (midi != null) b = bounds((gnotes[step] || []).filter((g) => g && g.sourceNote && midiOf(g.sourceNote) === midi));
+  if (!b) b = bounds(gnotes[step] || []);
+  if (!b && step === cur && osmd.cursor.cursorElement) {
+    const r = osmd.cursor.cursorElement.getBoundingClientRect();
+    return { x: r.left - wrap.left + r.width / 2, top: r.top - wrap.top, bottom: r.bottom - wrap.top };
+  }
+  if (!b) return null;
+  return { x: b.top.left - wrap.left + b.top.width / 2, top: b.top.top - wrap.top, bottom: b.bottom.bottom - wrap.top };
 }
 
-// Adds text above a step; repeated calls for the same step and kind append.
-function tag(step, kind, text) {
-  const key = kind + ":" + step;
-  let spec = tagSpecs.get(key);
-  if (!spec) {
-    spec = { step, kind, text };
-    tagSpecs.set(key, spec);
-  } else if (!spec.text.split(" ").includes(text)) {
-    spec.text += " " + text;
-  }
+// Adds a tag at a step; when midi is given it sits on that note. A repeat at the same
+// place replaces the old text (the latest mistake), it does not pile up.
+function tag(step, kind, text, midi) {
+  const m = midi == null ? null : midi;
+  const spec = { step, kind, text, midi: m };
+  tagSpecs.set(tagKey(spec), spec);
   showTag(spec);
 }
 
+function tagKey(spec) {
+  return spec.kind + ":" + spec.step + (spec.midi == null ? "" : ":" + spec.midi);
+}
+
 function showTag(spec) {
-  const key = spec.kind + ":" + spec.step;
+  const key = tagKey(spec);
   let el = tags.get(key);
   if (!el) {
-    const a = anchor(spec.step);
+    const a = anchor(spec.step, spec.midi);
     if (!a) return;
     el = document.createElement("div");
     el.className = "tag " + spec.kind;
-    el.style.left = a.x + "px";
-    // Wrong keys above the notes, missed ones below, so they do not overlap.
-    el.style.top = (spec.kind === "missed" ? a.bottom + 4 : Math.max(0, a.top - 22)) + "px";
+    const x = a.x;
+    let y = spec.kind === "missed" ? a.bottom + 4 : Math.max(0, a.top - 22);
+    // Lift a tag clear of one already sitting at the same note.
+    if (spec.kind !== "missed") {
+      for (const other of tags.values()) {
+        const ox = parseFloat(other.style.left) || 0;
+        const oy = parseFloat(other.style.top) || 0;
+        if (Math.abs(ox - x) < 36 && Math.abs(oy - y) < 18) y = Math.max(0, oy - 22);
+      }
+    }
+    el.style.left = x + "px";
+    el.style.top = y + "px";
     document.getElementById("wrap").appendChild(el);
     tags.set(key, el);
   }
@@ -467,9 +485,9 @@ function clearTags() {
   tags.clear();
 }
 
-// Removes one tag kind from a step (e.g. a wrong mark once the step has passed).
-function untag(step, kind) {
-  const key = kind + ":" + step;
+// Removes one tag kind from a step (or from one note when midi is given).
+function untag(step, kind, midi) {
+  const key = kind + ":" + step + (midi == null ? "" : ":" + midi);
   tagSpecs.delete(key);
   const el = tags.get(key);
   if (el) {
