@@ -454,7 +454,10 @@ final class ScoreModel: ObservableObject {
             if !wrapped { recorder?.cursor(nanos, to) }
             stopHoldTask()
             if follower?.holding == true { startHoldClock() }
-            if timingStatusStep == from {
+            if f.gateLocked {
+                // A broken hold gate blocks later keys; keep 短了 visible until it is re-held.
+                status = "短了"
+            } else if timingStatusStep == from {
                 // Keep 短了 / 没同时按 until the next step passes.
             } else if timingStatusVisible {
                 timingStatusStep = nil

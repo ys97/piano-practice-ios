@@ -289,6 +289,17 @@ final class WaitFollower {
     private var walkTarget = -1
     /// Notes that outlast this step: midi → (origin step, score time they end).
     private var spanning: [Int: (step: Int, end: Double)] = [:]
+    /// A key whose written duration covers later student notes must stay down until its end.
+    private struct HoldGate {
+        let step: Int
+        let end: Double
+        var startedAt: Double
+        var originTime: Double
+        var broken = false
+    }
+    private var gates: [Int: HoldGate] = [:]
+    /// True while a broken gate is waiting for its key to be pressed again.
+    private(set) var gateLocked = false
 
     init(_ score: Score, _ hands: HandSelection, loop: Measures? = nil, toleranceMs: Double = TimingTolerance.standard.toleranceMs, holdFullBeats: Bool = false, msPerWhole: Double = 2000) {
         self.score = score
@@ -334,6 +345,19 @@ final class WaitFollower {
     func onNoteOn(_ midi: Int, at: Double = 0) -> [FollowEvent] {
         down.insert(midi)
         if finished { return [.ignored] }
+        checkGates(at: at)
+        if gateLocked {
+            // Re-pressing a broken gate key is how the student resumes; it is never a wrong note.
+            if var gate = gates[midi], gate.broken {
+                gate.broken = false
+                gate.startedAt = at
+                gate.originTime = scoreTime(at: at)
+                gates[midi] = gate
+                gateLocked = gates.values.contains { $0.broken }
+                return [.ignored]
+            }
+            return [.ignored]
+        }
         if at > lateIgnoreUntil + 1e-9 { lateIgnore.removeAll() }
         if lateIgnore.contains(midi), at <= lateIgnoreUntil + 1e-9 { return [.ignored] }
         if holding { return onHoldNoteOn(midi, at: at) }
@@ -344,6 +368,38 @@ final class WaitFollower {
         down.remove(midi)
         together.release(midi)
         if finished { return [checkSpanning(midi, at: at)] }
+        checkGates(at: at)
+        if var gate = gates[midi] {
+            let need = gate.end - toleranceMs / max(msPerWhole, 1)
+            if gateScoreTime(gate, at: at) + 1e-9 < need {
+                gate.broken = true
+                gates[midi] = gate
+                gateLocked = true
+                holding = false
+                walkPosition = position
+                walkTarget = -1
+                together.reset()
+                keyNeedMs.removeAll()
+                missedSteps.insert(gate.step)
+                applyPendingSettings()
+                var out: [FollowEvent] = [.cut(step: position)]
+                if timingMistakes.insert(gate.step).inserted {
+                    let e = FollowEvent.short(step: gate.step, midi: midi)
+                    mistakes.append(e)
+                    out.append(e)
+                }
+                // The step's own keys were played; move the cursor to the blocked next step
+                // so re-pressing the gate key lets the student continue without replaying them.
+                if gate.step == position, let next = nextPlayable(position + 1) {
+                    position = next
+                    walkPosition = next
+                }
+                return out
+            }
+            gates.removeValue(forKey: midi)
+            countCorrect(gate.step)
+            return [checkSpanning(midi, at: at)]
+        }
         if holding {
             if let need = keyNeedMs[midi], at + 1e-9 < holdStartedAt + need, !isStaccato(position, midi) {
                 return failShort(midi, at: at, feedNext: false)
@@ -366,6 +422,7 @@ final class WaitFollower {
             walkPosition = walk
             out.append(.walked(step: walk))
         }
+        checkGates(at: at)
         if at + 1e-9 >= holdStartedAt + gateMs {
             out.append(contentsOf: finishHold(at: at))
         }
@@ -380,6 +437,8 @@ final class WaitFollower {
         walkTarget = -1
         keyNeedMs.removeAll()
         together.reset()
+        gates.removeAll()
+        gateLocked = false
         applyPendingSettings()
     }
 
@@ -391,6 +450,8 @@ final class WaitFollower {
         keyNeedMs.removeAll()
         lateIgnore.removeAll()
         spanning.removeAll()
+        gates.removeAll()
+        gateLocked = false
         applyPendingSettings()
         if !finished { missedSteps.insert(position) }
         return finished ? .ignored : advance()
@@ -482,12 +543,19 @@ final class WaitFollower {
             dur[n.midi] = max(dur[n.midi] ?? 0, n.duration)
             stac[n.midi] = (stac[n.midi] ?? true) && n.staccato
         }
+        let nextKeys = nextExpected()
         for (midi, duration) in dur {
             let span = min(duration, gate)
             let spanMs = span * holdMsPerWhole
             keyNeedMs[midi] = stac[midi] == true ? 0 : max(spanMs / 2, spanMs - toleranceMs)
             if duration > gate + 1e-9 {
-                spanning[midi] = (position, score.steps[position].time + duration)
+                let end = score.steps[position].time + duration
+                spanning[midi] = (position, end)
+                // Only a genuine long note that covers other keys becomes a gate. A same-key
+                // restrike inside the note is handled by spanning/restrikeAllowed instead.
+                if !nextKeys.contains(midi) {
+                    gates[midi] = HoldGate(step: position, end: end, startedAt: at, originTime: score.steps[position].time)
+                }
             }
         }
         together.reset()
@@ -499,14 +567,10 @@ final class WaitFollower {
     private func onHoldNoteOn(_ midi: Int, at: Double) -> [FollowEvent] {
         let nextKeys = nextExpected()
         if nextKeys.contains(midi) {
-            let open = max(gateMs / 2, gateMs - toleranceMs)
-            if at + 1e-9 >= holdStartedAt + open {
-                var events = finishHold(at: at)
-                // The early key counts for the next step.
-                events.append(contentsOf: onNoteOn(midi, at: at))
-                return events
-            }
-            return failShort(midi, at: at, feedNext: true)
+            // While the gate key is still down, the next step's key is accepted at any time.
+            var events = finishHold(at: at)
+            events.append(contentsOf: onNoteOn(midi, at: at))
+            return events
         }
         if expected(position).contains(midi) { return [.ignored] }
         if score.graces(score.steps[position], hands).contains(midi) { return [.ignored] }
@@ -526,7 +590,10 @@ final class WaitFollower {
         walkTarget = -1
         applyPendingSettings()
         let from = position
-        countCorrect(from)
+        // A step whose gate key is still held is only credited once the gate is satisfied.
+        if !gates.values.contains(where: { $0.step == from && !$0.broken }) {
+            countCorrect(from)
+        }
         if let next = nextPlayable(from + 1) {
             position = next
             walkPosition = next
@@ -536,6 +603,8 @@ final class WaitFollower {
             guard let first = firstPlayable() else {
                 finished = true
                 spanning.removeAll()
+                gates.removeAll()
+                gateLocked = false
                 walkPosition = from
                 return [.finished(from: from)]
             }
@@ -545,16 +614,36 @@ final class WaitFollower {
             timingMistakes.removeAll()
             lateIgnore.removeAll()
             spanning.removeAll()
+            gates.removeAll()
+            gateLocked = false
             return [.advanced(from: from, to: position, wrapped: true)]
         }
         finished = true
         spanning.removeAll()
+        gates.removeAll()
+        gateLocked = false
         walkPosition = from
         return [.finished(from: from)]
     }
 
     private func countCorrect(_ from: Int) {
         if !missedSteps.contains(from) { correctSteps += 1 }
+    }
+
+    /// Satisfies gates whose written duration has elapsed, and drops their "short" mark.
+    private func checkGates(at: Double) {
+        guard !gates.isEmpty else { return }
+        for (midi, gate) in Array(gates) where !gate.broken {
+            let need = gate.end - toleranceMs / max(msPerWhole, 1)
+            if gateScoreTime(gate, at: at) + 1e-9 >= need {
+                gates.removeValue(forKey: midi)
+                countCorrect(gate.step)
+            }
+        }
+    }
+
+    private func gateScoreTime(_ gate: HoldGate, at: Double) -> Double {
+        gate.originTime + max(0, at - gate.startedAt) / max(msPerWhole, 1)
     }
 
     private func checkSpanning(_ midi: Int, at: Double) -> FollowEvent {
@@ -627,6 +716,8 @@ final class WaitFollower {
             guard let first = firstPlayable() else {
                 finished = true
                 spanning.removeAll()
+                gates.removeAll()
+                gateLocked = false
                 return .finished(from: from)
             }
             position = first
@@ -634,10 +725,14 @@ final class WaitFollower {
             missedSteps.removeAll()
             timingMistakes.removeAll()
             spanning.removeAll()
+            gates.removeAll()
+            gateLocked = false
             return .advanced(from: from, to: position, wrapped: true)
         }
         finished = true
         spanning.removeAll()
+        gates.removeAll()
+        gateLocked = false
         return .finished(from: from)
     }
 
